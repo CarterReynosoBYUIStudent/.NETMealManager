@@ -1,0 +1,272 @@
+@page "/recipes/{RecipeId:int}"
+@using Microsoft.EntityFrameworkCore
+@using PantryPal.Data
+@using PantryPal.Models
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<PageTitle>@(recipe?.Name ?? "Recipe") | PantryPal</PageTitle>
+
+<div class="recipe-details-page">
+    @if (isLoading)
+    {
+        <p class="details-status">Loading recipe…</p>
+    }
+    else if (recipe is null)
+    {
+        <div class="details-status">
+            <p>Recipe not found.</p>
+            <button class="secondary-button" type="button" @onclick="GoBack">Back to recipes</button>
+        </div>
+    }
+    else if (isEditing)
+    {
+        <EditForm Model="editModel" OnValidSubmit="SaveChangesAsync">
+            <DataAnnotationsValidator />
+            <div class="recipe-details-card">
+                <button class="back-link" type="button" @onclick="CancelEditing"><span aria-hidden="true">←</span> Cancel editing</button>
+                <h1>Edit recipe</h1>
+                <p class="details-subtitle">Update the details for this recipe.</p>
+
+                <div class="details-form-grid">
+                    <div class="form-field full-width">
+                        <label for="edit-name">Recipe name</label>
+                        <InputText id="edit-name" @bind-Value="editModel.Name" />
+                        <ValidationMessage For="@(() => editModel.Name)" />
+                    </div>
+                    <div class="form-field">
+                        <label for="edit-prep">Prep time</label>
+                        <InputNumber id="edit-prep" @bind-Value="editModel.PrepTimeMinutes" />
+                    </div>
+                    <div class="form-field">
+                        <label for="edit-cook">Cook time</label>
+                        <InputNumber id="edit-cook" @bind-Value="editModel.CookTimeMinutes" />
+                    </div>
+                    <div class="form-field full-width">
+                        <label for="edit-description">Description</label>
+                        <InputTextArea id="edit-description" @bind-Value="editModel.Description" />
+                    </div>
+                    <div class="form-field full-width">
+                        <label for="edit-instructions">Instructions <span class="field-hint">one step per line</span></label>
+                        <InputTextArea id="edit-instructions" @bind-Value="editModel.Instructions" />
+                    </div>
+                    <div class="form-field full-width">
+                        <label for="edit-tags">Tags <span class="field-hint">comma separated</span></label>
+                        <InputText id="edit-tags" @bind-Value="editModel.Tags" />
+                    </div>
+                </div>
+
+                <fieldset class="visibility-field">
+                    <legend>Visibility</legend>
+                    <InputRadioGroup @bind-Value="editModel.Visibility">
+                        <label><InputRadio Value="@PublicVisibility" /> Public</label>
+                        <label><InputRadio Value="@PrivateVisibility" /> Private</label>
+                        <label><InputRadio Value="@SharedVisibility" /> Shared</label>
+                    </InputRadioGroup>
+                </fieldset>
+
+                <div class="details-actions">
+                    <button class="secondary-button" type="button" @onclick="CancelEditing">Cancel</button>
+                    <button class="primary-button" type="submit">Save changes</button>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(saveError))
+                {
+                    <p class="save-error" role="alert">@saveError</p>
+                }
+            </div>
+        </EditForm>
+    }
+    else
+    {
+        <div class="recipe-details-card">
+            <div class="details-topbar">
+                <button class="back-link" type="button" @onclick="GoBack"><span aria-hidden="true">←</span> Recipes</button>
+                <button class="primary-button" type="button" @onclick="BeginEditing">Edit recipe</button>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(CoverImageUrl))
+            {
+                <img class="details-image" src="@CoverImageUrl" alt="@recipe.Name" />
+            }
+            else
+            {
+                <div class="details-image details-image-placeholder"><span class="image-mountain" aria-hidden="true"></span><span class="image-sun" aria-hidden="true"></span></div>
+            }
+            <div class="details-heading">
+                <div>
+                    <span class="visibility-tag">@recipe.Visibility</span>
+                    <h1>@recipe.Name</h1>
+                </div>
+                <div class="details-meta"><span>@((recipe.PrepTimeMinutes ?? 0) + (recipe.CookTimeMinutes ?? 0)) min</span><span>•</span><span>@recipe.BaseServings servings</span></div>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(recipe.Description))
+            {
+                <p class="details-description">@recipe.Description</p>
+            }
+            @if (recipe.Tags.Count > 0)
+            {
+                <div class="details-tags">
+                    @foreach (var tag in recipe.Tags)
+                    {
+                        <span>@tag.Name</span>
+                    }
+                </div>
+            }
+            @if (recipe.Instructions.Count > 0)
+            {
+                <section class="instructions-section">
+                    <h2>Instructions</h2>
+                    <ol>
+                        @foreach (var instruction in recipe.Instructions.OrderBy(item => item.StepNumber))
+                        {
+                            <li>@instruction.Description</li>
+                        }
+                    </ol>
+                </section>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int RecipeId { get; set; }
+
+    private const string PublicVisibility = "public";
+    private const string PrivateVisibility = "private";
+    private const string SharedVisibility = "shared";
+    private Recipe? recipe;
+    private EditRecipeModel editModel = new();
+    private bool isLoading = true;
+    private bool isEditing;
+    private string? saveError;
+
+    private string? CoverImageUrl => recipe?.RecipeImages
+        .Where(image => !string.IsNullOrWhiteSpace(image.ImageUrl))
+        .OrderByDescending(image => image.IsCover)
+        .ThenBy(image => image.DisplayOrder)
+        .Select(image => image.ImageUrl)
+        .FirstOrDefault();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoading = true;
+        isEditing = false;
+        saveError = null;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        recipe = await db.Recipes
+            .Include(item => item.Tags)
+            .Include(item => item.Instructions)
+            .Include(item => item.RecipeImages)
+            .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
+        isLoading = false;
+    }
+
+    private void BeginEditing()
+    {
+        if (recipe is null) return;
+
+        editModel = new EditRecipeModel
+        {
+            Name = recipe.Name,
+            PrepTimeMinutes = recipe.PrepTimeMinutes,
+            CookTimeMinutes = recipe.CookTimeMinutes,
+            Description = recipe.Description ?? string.Empty,
+            Instructions = string.Join(Environment.NewLine, recipe.Instructions.OrderBy(item => item.StepNumber).Select(item => item.Description)),
+            Tags = string.Join(", ", recipe.Tags.Select(tag => tag.Name)),
+            Visibility = recipe.Visibility.ToLowerInvariant()
+        };
+        isEditing = true;
+    }
+
+    private void CancelEditing()
+    {
+        isEditing = false;
+        saveError = null;
+    }
+
+    private async Task SaveChangesAsync()
+    {
+        if (recipe is null) return;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var storedRecipe = await db.Recipes
+                .Include(item => item.Tags)
+                .Include(item => item.Instructions)
+                .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
+
+            if (storedRecipe is null)
+            {
+                saveError = "This recipe no longer exists.";
+                return;
+            }
+
+            storedRecipe.Name = editModel.Name.Trim();
+            storedRecipe.Visibility = editModel.Visibility.ToLowerInvariant();
+            storedRecipe.PrepTimeMinutes = editModel.PrepTimeMinutes;
+            storedRecipe.CookTimeMinutes = editModel.CookTimeMinutes;
+            storedRecipe.Description = string.IsNullOrWhiteSpace(editModel.Description) ? null : editModel.Description.Trim();
+            storedRecipe.UpdatedAt = DateTime.UtcNow;
+
+            db.Instructions.RemoveRange(storedRecipe.Instructions);
+            storedRecipe.Instructions.Clear();
+            var instructionDescriptions = editModel.Instructions
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var index = 0; index < instructionDescriptions.Length; index++)
+            {
+                storedRecipe.Instructions.Add(new Instruction
+                {
+                    StepNumber = index + 1,
+                    Description = instructionDescriptions[index].Length > 255 ? instructionDescriptions[index][..255] : instructionDescriptions[index]
+                });
+            }
+
+            var tagNames = editModel.Tags
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(name => name.Length > 100 ? name[..100] : name)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var existingTags = await db.Tags.Where(tag => tagNames.Contains(tag.Name)).ToListAsync();
+            storedRecipe.Tags.Clear();
+            foreach (var tagName in tagNames)
+            {
+                var tag = existingTags.FirstOrDefault(item => item.Name.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+                if (tag is null)
+                {
+                    tag = new Tag { Name = tagName };
+                    db.Tags.Add(tag);
+                }
+                storedRecipe.Tags.Add(tag);
+            }
+
+            await db.SaveChangesAsync();
+            recipe = await db.Recipes
+                .Include(item => item.Tags)
+                .Include(item => item.Instructions)
+                .Include(item => item.RecipeImages)
+                .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
+            isEditing = false;
+            saveError = null;
+        }
+        catch (Exception)
+        {
+            saveError = "We could not save your changes. Please try again.";
+        }
+    }
+
+    private void GoBack() => Navigation.NavigateTo("/");
+
+    private sealed class EditRecipeModel
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Recipe name is required.")]
+        public string Name { get; set; } = string.Empty;
+        public int? PrepTimeMinutes { get; set; }
+        public int? CookTimeMinutes { get; set; }
+        public string Description { get; set; } = string.Empty;
+        public string Instructions { get; set; } = string.Empty;
+        public string Tags { get; set; } = string.Empty;
+        public string Visibility { get; set; } = PublicVisibility;
+    }
+}

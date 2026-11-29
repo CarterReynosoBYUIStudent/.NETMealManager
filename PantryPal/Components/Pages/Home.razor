@@ -3,56 +3,178 @@
 @using PantryPal.Data
 @using PantryPal.Models
 @inject IDbContextFactory<AppDbContext> DbFactory
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
 
+<PageTitle>Dashboard | PantryPal</PageTitle>
 
-<PageTitle>Home</PageTitle>
+<div class="dashboard-shell">
+    <section class="dashboard-intro" aria-labelledby="dashboard-title">
+        <div>
+            <p class="eyebrow">PANTRYPAL</p>
+            <h1 id="dashboard-title">Your kitchen, organized.</h1>
+            <p class="intro-copy">Plan meals, discover recipes, and keep your pantry in sync.</p>
+        </div>
+        <button class="primary-button" type="button" @onclick="CreateRecipe"><span class="plus-icon" aria-hidden="true">+</span> Add recipe</button>
+    </section>
 
-<h1>Recipes</h1>
+    <section class="dashboard-toolbar" aria-label="Recipe filters">
+        <label class="search-box">
+            <span class="search-icon" aria-hidden="true"></span>
+            <span class="visually-hidden">Search recipes</span>
+            <input @bind="searchTerm" @bind:event="oninput" placeholder="Search recipes" />
+        </label>
+        <label class="filter-control">
+            <span class="visually-hidden">Recipe visibility</span>
+            <select @bind="selectedVisibility">
+                <option value="All">All recipes</option>
+                <option value="Public">Public</option>
+                <option value="Private">Private</option>
+                <option value="Shared">Shared</option>
+            </select>
+            <span class="chevron" aria-hidden="true"></span>
+        </label>
+        <label class="filter-control">
+            <span class="visually-hidden">Recipe time</span>
+            <select @bind="selectedTime">
+                <option value="Any">Any time</option>
+                <option value="Quick">Under 30 min</option>
+                <option value="Long">30 min or more</option>
+            </select>
+            <span class="chevron" aria-hidden="true"></span>
+        </label>
+        <label class="filter-control">
+            <span class="visually-hidden">Recipe category</span>
+            <select @bind="selectedCategory">
+                <option value="All">All categories</option>
+                @foreach (var category in Categories)
+                {
+                    <option value="@category">@category</option>
+                }
+            </select>
+            <span class="chevron" aria-hidden="true"></span>
+        </label>
+        <label class="filter-control">
+            <span class="visually-hidden">Recipe sort order</span>
+            <select @bind="selectedSort">
+                <option value="Recent">Recently added</option>
+                <option value="Name">Name A–Z</option>
+                <option value="Time">Shortest time</option>
+            </select>
+            <span class="chevron" aria-hidden="true"></span>
+        </label>
+    </section>
 
-Welcome to your new app.
-
-@* TODO: REMOVE PANTY ITEMS, THIS IS JUST FOR DEMO PURPOSES *@
-<h3>Pantry Items</h3>
-
-@if (items == null)
-{
-    <p>Loading...</p>
-}
-else if (items.Count == 0)
-{
-    <p>No pantry items were found.</p>
-}
-else
-{
-    <table class="table">
-        <thead>
-            <tr>
-                <th>Name</th>
-                <th>Quantity</th>
-            </tr>
-        </thead>
-        <tbody>
-            @foreach (var item in items)
+    @if (isLoading)
+    {
+        <div class="loading-state">Loading your recipes…</div>
+    }
+    else if (!FilteredRecipes.Any())
+    {
+        <div class="empty-state">No recipes match “@searchTerm”.</div>
+    }
+    else
+    {
+        <section class="recipe-grid" aria-label="Recipes">
+            @foreach (var recipe in FilteredRecipes)
             {
-                <tr>
-                    <td>@item.Ingredient.Name</td>
-                    <td>@item.Quantity</td>
-                </tr>
+                <button class="recipe-card" type="button" @onclick="() => OpenRecipe(recipe)" disabled="@(recipe.RecipeId == 0)">
+                    @if (string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                    {
+                        <div class="recipe-image @recipe.ImageClass"><span class="image-mountain" aria-hidden="true"></span><span class="image-sun" aria-hidden="true"></span></div>
+                    }
+                    else
+                    {
+                        <img class="recipe-image recipe-image-photo" src="@recipe.ImageUrl" alt="@recipe.Name" />
+                    }
+                    <div class="recipe-card-content">
+                        <div class="recipe-heading-row"><h2>@recipe.Name</h2><span class="visibility-tag">@recipe.Visibility</span></div>
+                        <p>@recipe.Description</p>
+                        <div class="recipe-meta"><span>@recipe.TimeMinutes min</span><span class="meta-dot">•</span><span>@recipe.Servings servings</span></div>
+                    </div>
+                </button>
             }
-        </tbody>
-    </table>
-}
+        </section>
+    }
+</div>
 
 @code {
-    private List<PantryItem>? items;
+    private string searchTerm = string.Empty;
+    private string selectedVisibility = "All";
+    private string selectedTime = "Any";
+    private string selectedCategory = "All";
+    private string selectedSort = "Recent";
+    private bool isLoading = true;
+    private List<RecipeCard> recipes = [];
+
+    private IEnumerable<string> Categories => recipes.SelectMany(recipe => recipe.Categories).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(category => category);
+
+    private IEnumerable<RecipeCard> FilteredRecipes => recipes
+        .Where(recipe => string.IsNullOrWhiteSpace(searchTerm)
+            || recipe.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+            || recipe.Description.Contains(searchTerm, StringComparison.OrdinalIgnoreCase))
+        .Where(recipe => selectedVisibility == "All" || recipe.Visibility.Equals(selectedVisibility, StringComparison.OrdinalIgnoreCase))
+        .Where(recipe => selectedTime == "Any"
+            || selectedTime == "Quick" && recipe.TimeMinutes < 30
+            || selectedTime == "Long" && recipe.TimeMinutes >= 30)
+        .Where(recipe => selectedCategory == "All" || recipe.Categories.Contains(selectedCategory, StringComparer.OrdinalIgnoreCase))
+        .OrderBy(recipe => selectedSort == "Name" ? recipe.Name : string.Empty)
+        .ThenBy(recipe => selectedSort == "Time" ? recipe.TimeMinutes : 0)
+        .ThenByDescending(recipe => selectedSort == "Recent" ? recipe.UpdatedAt : DateTime.MinValue);
 
     protected override async Task OnInitializedAsync()
     {
-        await using var db = await DbFactory.CreateDbContextAsync();
-
-        items = await db.PantryItems
-        .Include(item => item.Ingredient)
-            .OrderBy(item => item.Ingredient.Name)
-            .ToListAsync();
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var storedRecipes = await db.Recipes
+                .AsNoTracking()
+                .Include(recipe => recipe.Tags)
+                .Include(recipe => recipe.RecipeImages)
+                .ToListAsync();
+            recipes = storedRecipes.Select((recipe, index) => new RecipeCard(
+                recipe.RecipeId,
+                recipe.Name,
+                string.IsNullOrWhiteSpace(recipe.Description) ? "A delicious recipe from your kitchen." : recipe.Description,
+                recipe.Visibility,
+                (recipe.PrepTimeMinutes ?? 0) + (recipe.CookTimeMinutes ?? 0),
+                recipe.BaseServings,
+                ImageClassFor(index),
+                recipe.RecipeImages
+                    .Where(image => !string.IsNullOrWhiteSpace(image.ImageUrl))
+                    .OrderByDescending(image => image.IsCover)
+                    .ThenBy(image => image.DisplayOrder)
+                    .Select(image => image.ImageUrl)
+                    .FirstOrDefault(),
+                recipe.UpdatedAt,
+                recipe.Tags.Select(tag => tag.Name).ToList())).ToList();
+            if (recipes.Count == 0) recipes = DemoRecipes;
+        }
+        catch
+        {
+            recipes = DemoRecipes;
+        }
+        finally { isLoading = false; }
     }
+
+    private static string ImageClassFor(int index) => index switch { 1 => "image-green", 2 => "image-purple", 3 => "image-blue", _ => "image-peach" };
+    private void CreateRecipe() => Navigation.NavigateTo("/recipes/new");
+
+    private static List<RecipeCard> DemoRecipes =>
+    [
+        new(0, "Roasted vegetable bowl", "Colorful vegetables, grains, and a bright herb dressing.", "Public", 35, 4, "image-peach", null, DateTime.Now.AddDays(-1), ["Dinner", "Vegetarian"]),
+        new(0, "Creamy tomato pasta", "A simple weeknight pasta with rich tomato flavor.", "Public", 25, 3, "image-green", null, DateTime.Now.AddDays(-2), ["Dinner", "Pasta"]),
+        new(0, "Berry breakfast oats", "Overnight oats topped with fresh berries and honey.", "Public", 10, 2, "image-purple", null, DateTime.Now.AddDays(-3), ["Breakfast"]),
+        new(0, "Lemon herb salmon", "Tender salmon with lemon, herbs, and seasonal greens.", "Public", 30, 4, "image-blue", null, DateTime.Now.AddDays(-4), ["Dinner", "Seafood"])
+    ];
+
+    private void OpenRecipe(RecipeCard recipe)
+    {
+        if (recipe.RecipeId > 0)
+        {
+            Navigation.NavigateTo($"/recipes/{recipe.RecipeId}");
+        }
+    }
+
+    private sealed record RecipeCard(int RecipeId, string Name, string Description, string Visibility, int TimeMinutes, int Servings, string ImageClass, string? ImageUrl, DateTime UpdatedAt, List<string> Categories);
 }
