@@ -1,0 +1,273 @@
+﻿@page "/recipes/new"
+@using Microsoft.EntityFrameworkCore
+@using PantryPal.Data
+@using PantryPal.Models
+@inject NavigationManager Navigation
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject IWebHostEnvironment Environment
+@rendermode InteractiveServer
+
+<PageTitle>New recipe | PantryPal</PageTitle>
+
+<div class="new-recipe-page">
+    <div class="new-recipe-card">
+        <div class="new-recipe-heading">
+            <button class="back-link" type="button" @onclick="GoBack"><span aria-hidden="true">←</span> Recipes</button>
+            <h1>Add a new recipe</h1>
+            <p>Save your favorite recipes and keep every detail in one place.</p>
+        </div>
+
+        <EditForm Model="recipe" OnValidSubmit="SaveRecipe">
+            <DataAnnotationsValidator />
+
+            <label class="image-upload @(string.IsNullOrWhiteSpace(uploadError) ? string.Empty : "has-error")" for="recipe-image">
+                @if (string.IsNullOrWhiteSpace(imagePreviewUrl))
+                {
+                    <span class="upload-plus" aria-hidden="true">+</span>
+                    <strong>Add a recipe photo</strong>
+                    <span>JPG or PNG, up to 10 MB</span>
+                }
+                else
+                {
+                    <img class="image-preview" src="@imagePreviewUrl" alt="Preview of the selected recipe photo" />
+                    <strong>@selectedImageName</strong>
+                    <span>Click to choose a different photo</span>
+                }
+                <InputFile id="recipe-image" OnChange="SelectImage" class="visually-hidden" />
+            </label>
+            @if (!string.IsNullOrWhiteSpace(uploadError))
+            {
+                <p class="upload-error" role="alert">@uploadError</p>
+            }
+
+            <div class="form-field">
+                <label for="recipe-name">Recipe name</label>
+                <InputText id="recipe-name" @bind-Value="recipe.Name" placeholder="e.g. Creamy tomato pasta" />
+                <ValidationMessage For="@(() => recipe.Name)" />
+            </div>
+
+            <div class="form-row">
+                <div class="form-field">
+                    <label for="prep-time">Prep time</label>
+                    <InputNumber id="prep-time" @bind-Value="recipe.PrepTimeMinutes" placeholder="Minutes" />
+                </div>
+                <div class="form-field">
+                    <label for="cook-time">Cook time</label>
+                    <InputNumber id="cook-time" @bind-Value="recipe.CookTimeMinutes" placeholder="Minutes" />
+                </div>
+            </div>
+
+            <div class="form-field textarea-field">
+                <label for="description">Description</label>
+                <InputTextArea id="description" @bind-Value="recipe.Description" placeholder="Tell people what makes this recipe special" />
+            </div>
+
+            <div class="form-field textarea-field">
+                <label for="ingredients">Ingredients</label>
+                <InputTextArea id="ingredients" @bind-Value="recipe.Ingredients" placeholder="Add one ingredient per line" />
+            </div>
+
+            <div class="form-field textarea-field">
+                <label for="instructions">Instructions</label>
+                <InputTextArea id="instructions" @bind-Value="recipe.Instructions" placeholder="Add the steps for making this recipe" />
+            </div>
+
+            <div class="form-field">
+                <label for="tags">Tags</label>
+                <InputText id="tags" @bind-Value="recipe.Tags" placeholder="e.g. dinner, vegetarian" />
+            </div>
+
+            <fieldset class="visibility-field">
+                <legend>Visibility</legend>
+                <InputRadioGroup @bind-Value="recipe.Visibility">
+                    <label><InputRadio Value="@PublicVisibility" /> Public</label>
+                    <label><InputRadio Value="@PrivateVisibility" /> Private</label>
+                </InputRadioGroup>
+            </fieldset>
+
+            <div class="form-actions">
+                <button class="secondary-button" type="button" @onclick="GoBack">Cancel</button>
+                <button class="primary-button" type="submit">Save recipe</button>
+            </div>
+            @if (saved)
+            {
+                <p class="save-message" role="status">Recipe saved successfully.</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(saveError))
+            {
+                <p class="save-error" role="alert">@saveError</p>
+            }
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    private const string PublicVisibility = "Public";
+    private const string PrivateVisibility = "Private";
+    private const long MaxImageSize = 10 * 1024 * 1024;
+    private readonly NewRecipeModel recipe = new();
+    private bool saved;
+    private string? imagePreviewUrl;
+    private string? selectedImageName;
+    private byte[]? selectedImageBytes;
+    private string? selectedImageExtension;
+    private string? uploadError;
+    private string? saveError;
+
+    private void GoBack() => Navigation.NavigateTo("/");
+    private async Task SelectImage(InputFileChangeEventArgs args)
+    {
+        uploadError = null;
+        saveError = null;
+        saved = false;
+        imagePreviewUrl = null;
+        selectedImageName = null;
+        selectedImageBytes = null;
+        selectedImageExtension = null;
+
+        var file = args.File;
+        var allowedTypes = new[] { "image/jpeg", "image/png" };
+
+        if (!allowedTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
+        {
+            uploadError = "Please select a JPG or PNG image.";
+            return;
+        }
+
+        if (file.Size > MaxImageSize)
+        {
+            uploadError = "The image must be 10 MB or smaller.";
+            return;
+        }
+
+        await using var stream = file.OpenReadStream(MaxImageSize);
+        await using var memoryStream = new MemoryStream();
+        await stream.CopyToAsync(memoryStream);
+
+        selectedImageBytes = memoryStream.ToArray();
+        selectedImageExtension = file.ContentType.Equals("image/png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+        selectedImageName = file.Name;
+        imagePreviewUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(selectedImageBytes)}";
+    }
+
+    private async Task SaveRecipe()
+    {
+        saved = false;
+        saveError = null;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var ownerId = await db.Users
+                .OrderBy(user => user.UserId)
+                .Select(user => user.UserId)
+                .FirstOrDefaultAsync();
+
+            if (ownerId == 0)
+            {
+                saveError = "Unable to save this recipe because no user account exists yet.";
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            var savedRecipe = new Recipe
+            {
+                Name = recipe.Name.Trim(),
+                Visibility = recipe.Visibility.ToLowerInvariant(),
+                PrepTimeMinutes = recipe.PrepTimeMinutes,
+                CookTimeMinutes = recipe.CookTimeMinutes,
+                Description = string.IsNullOrWhiteSpace(recipe.Description) ? null : recipe.Description.Trim(),
+                BaseServings = 1,
+                OwnerId = ownerId,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+
+            db.Recipes.Add(savedRecipe);
+            await db.SaveChangesAsync();
+
+            var instructionDescriptions = recipe.Instructions
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(description => !string.IsNullOrWhiteSpace(description))
+                .Select(description => description.Length > 255 ? description[..255] : description)
+                .ToList();
+
+            for (var index = 0; index < instructionDescriptions.Count; index++)
+            {
+                savedRecipe.Instructions.Add(new Instruction
+                {
+                    StepNumber = index + 1,
+                    Description = instructionDescriptions[index]
+                });
+            }
+
+            var tagNames = recipe.Tags
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(name => name.Length > 100 ? name[..100] : name)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (tagNames.Count > 0)
+            {
+                var existingTags = await db.Tags
+                    .Where(tag => tagNames.Contains(tag.Name))
+                    .ToListAsync();
+
+                foreach (var tagName in tagNames)
+                {
+                    var tag = existingTags.FirstOrDefault(existing =>
+                        existing.Name.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+
+                    if (tag is null)
+                    {
+                        tag = new Tag { Name = tagName };
+                        db.Tags.Add(tag);
+                    }
+
+                    savedRecipe.Tags.Add(tag);
+                }
+            }
+
+            await db.SaveChangesAsync();
+
+            if (selectedImageBytes is not null && selectedImageExtension is not null)
+            {
+                var uploadDirectory = Path.Combine(Environment.WebRootPath, "uploads", "recipes");
+                Directory.CreateDirectory(uploadDirectory);
+
+                var imageFileName = $"{Guid.NewGuid():N}{selectedImageExtension}";
+                var imageFilePath = Path.Combine(uploadDirectory, imageFileName);
+                await File.WriteAllBytesAsync(imageFilePath, selectedImageBytes);
+
+                db.RecipeImages.Add(new RecipeImage
+                {
+                    RecipeId = savedRecipe.RecipeId,
+                    ImageUrl = $"/uploads/recipes/{imageFileName}",
+                    IsCover = 1,
+                    DisplayOrder = 1
+                });
+                await db.SaveChangesAsync();
+            }
+
+            saved = true;
+        }
+        catch (Exception)
+        {
+            saveError = "We could not save this recipe. Please check your connection and try again.";
+        }
+    }
+
+    private sealed class NewRecipeModel
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Recipe name is required.")]
+        public string Name { get; set; } = string.Empty;
+        public int? PrepTimeMinutes { get; set; }
+        public int? CookTimeMinutes { get; set; }
+        public string Description { get; set; } = string.Empty;
+        public string Ingredients { get; set; } = string.Empty;
+        public string Instructions { get; set; } = string.Empty;
+        public string Tags { get; set; } = string.Empty;
+        public string Visibility { get; set; } = "Public";
+    }
+}
