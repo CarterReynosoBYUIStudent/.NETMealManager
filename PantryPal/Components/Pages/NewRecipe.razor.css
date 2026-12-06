@@ -1,5 +1,5 @@
 .new-recipe-page { min-height: calc(100vh - 64px); padding: 32px 16px 48px; }
-.new-recipe-card { width: min(700px, 100%); margin: 0 auto; padding: 28px 32px 24px; border: 1px solid var(--pantry-input-border); border-radius: 14px; background: #fff; box-shadow: 0 14px 36px rgb(47 42 38 / 7%); }
+.new-recipe-card { width: min(900px, 100%); margin: 0 auto; padding: 28px 32px 24px; border: 1px solid var(--pantry-input-border); border-radius: 14px; background: #fff; box-shadow: 0 14px 36px rgb(47 42 38 / 7%); }
 .new-recipe-heading { margin-bottom: 24px; }
 .back-link { padding: 0; border: 0; color: var(--pantry-navigation-text); background: transparent; font: inherit; font-size: .85rem; cursor: pointer; }
 .back-link:hover { color: var(--pantry-button); }
@@ -19,8 +19,31 @@
 .form-field input, .form-field textarea { box-sizing: border-box; width: 100%; border: 1px solid var(--pantry-input-border); border-radius: 9px; padding: 12px 14px; color: var(--pantry-header-title); background: #fff; font: inherit; font-size: .86rem; outline: 0; transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
 .form-field input { min-height: 44px; }
 .form-field textarea { min-height: 104px; resize: vertical; }
-.form-field textarea.large-textarea { min-height: 156px; padding: 14px 16px; line-height: 1.55; background: #fffdfb; resize: vertical; }
-.form-field textarea.large-textarea:focus { background: #fff; }
+/* InputTextArea renders in a child component: ::deep reaches its textarea. */
+.form-field ::deep textarea.large-textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 130px;
+    padding: 14px 16px;
+    border: 1px solid #d8cec3;
+    border-radius: 10px;
+    color: var(--pantry-header-title);
+    background: #fcfaf7;
+    font: inherit;
+    font-size: .95rem;
+    line-height: 1.6;
+    resize: vertical;
+}
+.form-field ::deep textarea.large-textarea:focus {
+    outline: none;
+    border-color: var(--pantry-button);
+    background: #fff;
+    box-shadow: 0 0 0 3px rgb(226 87 43 / 12%);
+}
+.textarea-field { width: 100%; min-width: 0; }
 .form-field input:hover, .form-field textarea:hover, .ingredient-row select:hover, .ingredient-row input:hover { border-color: #c9c0b6; }
 .form-field input:focus, .form-field textarea:focus { border-color: var(--pantry-button); background: #fffdfb; box-shadow: 0 0 0 3px rgb(226 87 43 / 12%); }
 .form-field input::placeholder, .form-field textarea::placeholder { color: #aaa39c; }
