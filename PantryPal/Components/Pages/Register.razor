@@ -1,0 +1,93 @@
+﻿@page "/register"
+@layout LoginLayout
+@rendermode InteractiveServer
+
+<PageTitle>Create account | PantryPal</PageTitle>
+
+<main class="login-page">
+    <section class="login-panel" aria-labelledby="register-title">
+        <div class="login-card">
+            <div class="mobile-brand">
+                <a class="account-brand" href="/">
+                    <img src="icons/logo.svg" alt="" />
+                    <span>PantryPal</span>
+                </a>
+            </div>
+
+            <p class="eyebrow">JOIN PANTRYPAL</p>
+            <h2 id="register-title">Create your account</h2>
+            <p class="login-subtitle">Start organizing your kitchen today.</p>
+
+            <EditForm Model="registerModel" OnValidSubmit="HandleRegister">
+                <DataAnnotationsValidator />
+                <div class="name-fields">
+                    <div class="form-field">
+                        <label for="first-name">First name</label>
+                        <InputText id="first-name" class="form-input" @bind-Value="registerModel.FirstName" autocomplete="given-name" placeholder="First name" />
+                        <ValidationMessage For="@(() => registerModel.FirstName)" />
+                    </div>
+                    <div class="form-field">
+                        <label for="last-name">Last name</label>
+                        <InputText id="last-name" class="form-input" @bind-Value="registerModel.LastName" autocomplete="family-name" placeholder="Last name" />
+                        <ValidationMessage For="@(() => registerModel.LastName)" />
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <label for="register-email">Email address</label>
+                    <InputText id="register-email" class="form-input" @bind-Value="registerModel.Email" type="email" autocomplete="email" placeholder="you@example.com" />
+                    <ValidationMessage For="@(() => registerModel.Email)" />
+                </div>
+
+                <div class="form-field">
+                    <label for="register-password">Password</label>
+                    <InputText id="register-password" class="form-input" @bind-Value="registerModel.Password" type="password" autocomplete="new-password" placeholder="Create a password" />
+                    <ValidationMessage For="@(() => registerModel.Password)" />
+                </div>
+
+                <div class="form-field">
+                    <label for="confirm-password">Confirm password</label>
+                    <InputText id="confirm-password" class="form-input" @bind-Value="registerModel.ConfirmPassword" type="password" autocomplete="new-password" placeholder="Repeat your password" />
+                    <ValidationMessage For="@(() => registerModel.ConfirmPassword)" />
+                </div>
+
+                <button class="login-button" type="submit">Create account</button>
+            </EditForm>
+
+            @if (showMessage)
+            {
+                <p class="login-message" role="status">Your account is ready to connect.</p>
+            }
+
+            <p class="signup-prompt">Already have an account? <a href="/login">Log in</a></p>
+        </div>
+    </section>
+</main>
+
+@code {
+    private RegisterModel registerModel = new();
+    private bool showMessage;
+
+    private void HandleRegister() => showMessage = true;
+
+    private sealed class RegisterModel
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your first name.")]
+        public string FirstName { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your last name.")]
+        public string LastName { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your email address.")]
+        [System.ComponentModel.DataAnnotations.EmailAddress(ErrorMessage = "Enter a valid email address.")]
+        public string Email { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Create a password.")]
+        [System.ComponentModel.DataAnnotations.MinLength(8, ErrorMessage = "Password must be at least 8 characters.")]
+        public string Password { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Confirm your password.")]
+        [System.ComponentModel.DataAnnotations.Compare(nameof(Password), ErrorMessage = "Passwords do not match.")]
+        public string ConfirmPassword { get; set; } = string.Empty;
+    }
+}

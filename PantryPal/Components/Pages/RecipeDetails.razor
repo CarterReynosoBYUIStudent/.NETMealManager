@@ -45,11 +45,11 @@
                     </div>
                     <div class="form-field full-width">
                         <label for="edit-description">Description</label>
-                        <InputTextArea id="edit-description" @bind-Value="editModel.Description" />
+                        <InputTextArea id="edit-description" class="large-textarea" @bind-Value="editModel.Description" />
                     </div>
                     <div class="form-field full-width">
                         <label for="edit-instructions">Instructions <span class="field-hint">one step per line</span></label>
-                        <InputTextArea id="edit-instructions" @bind-Value="editModel.Instructions" />
+                        <InputTextArea id="edit-instructions" class="large-textarea" @bind-Value="editModel.Instructions" />
                     </div>
                     <div class="form-field full-width">
                         <label for="edit-tags">Tags <span class="field-hint">comma separated</span></label>
@@ -67,9 +67,20 @@
                 </fieldset>
 
                 <div class="details-actions">
+                    <button class="delete-button" type="button" @onclick="RequestDelete">Delete recipe</button>
                     <button class="secondary-button" type="button" @onclick="CancelEditing">Cancel</button>
                     <button class="primary-button" type="submit">Save changes</button>
                 </div>
+                @if (deleteConfirmation)
+                {
+                    <div class="delete-confirmation" role="alert">
+                        <p>This will permanently delete <strong>@recipe.Name</strong> and its recipe details.</p>
+                        <div>
+                            <button class="secondary-button" type="button" @onclick="CancelDelete">Keep recipe</button>
+                            <button class="delete-confirm-button" type="button" @onclick="DeleteRecipeAsync">Delete permanently</button>
+                        </div>
+                    </div>
+                }
                 @if (!string.IsNullOrWhiteSpace(saveError))
                 {
                     <p class="save-error" role="alert">@saveError</p>
@@ -112,6 +123,24 @@
                     }
                 </div>
             }
+            @if (recipe.RecipeIngredients.Count > 0)
+            {
+                <section class="ingredients-section">
+                    <div class="section-heading-row">
+                        <h2>Ingredients</h2>
+                        <span>@recipe.RecipeIngredients.Count items</span>
+                    </div>
+                    <ul class="ingredients-list">
+                        @foreach (var ingredient in recipe.RecipeIngredients.OrderBy(item => item.Ingredient.Name))
+                        {
+                            <li>
+                                <span class="ingredient-name">@ingredient.Ingredient.Name</span>
+                                <span class="ingredient-amount">@ingredient.Quantity.ToString("0.##") @ingredient.Unit.UnitSymbol@(ingredient.IsOpitional == 1 ? " · optional" : string.Empty)</span>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
             @if (recipe.Instructions.Count > 0)
             {
                 <section class="instructions-section">
@@ -138,6 +167,7 @@
     private EditRecipeModel editModel = new();
     private bool isLoading = true;
     private bool isEditing;
+    private bool deleteConfirmation;
     private string? saveError;
 
     private string? CoverImageUrl => recipe?.RecipeImages
@@ -151,12 +181,17 @@
     {
         isLoading = true;
         isEditing = false;
+        deleteConfirmation = false;
         saveError = null;
 
         await using var db = await DbFactory.CreateDbContextAsync();
         recipe = await db.Recipes
             .Include(item => item.Tags)
             .Include(item => item.Instructions)
+            .Include(item => item.RecipeIngredients)
+                .ThenInclude(item => item.Ingredient)
+            .Include(item => item.RecipeIngredients)
+                .ThenInclude(item => item.Unit)
             .Include(item => item.RecipeImages)
             .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
         isLoading = false;
@@ -177,12 +212,62 @@
             Visibility = recipe.Visibility.ToLowerInvariant()
         };
         isEditing = true;
+        deleteConfirmation = false;
     }
 
     private void CancelEditing()
     {
         isEditing = false;
+        deleteConfirmation = false;
         saveError = null;
+    }
+
+    private void RequestDelete()
+    {
+        deleteConfirmation = true;
+        saveError = null;
+    }
+
+    private void CancelDelete() => deleteConfirmation = false;
+
+    private async Task DeleteRecipeAsync()
+    {
+        if (recipe is null) return;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var storedRecipe = await db.Recipes
+                .Include(item => item.Tags)
+                .Include(item => item.Instructions)
+                .Include(item => item.RecipeIngredients)
+                .Include(item => item.RecipeImages)
+                .Include(item => item.RecipePermissions)
+                .Include(item => item.ScheduledMeals)
+                .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
+
+            if (storedRecipe is null)
+            {
+                saveError = "This recipe no longer exists.";
+                return;
+            }
+
+            storedRecipe.Tags.Clear();
+            db.Instructions.RemoveRange(storedRecipe.Instructions);
+            db.RecipeIngredients.RemoveRange(storedRecipe.RecipeIngredients);
+            db.RecipeImages.RemoveRange(storedRecipe.RecipeImages);
+            db.RecipePermissions.RemoveRange(storedRecipe.RecipePermissions);
+            db.ScheduledMeals.RemoveRange(storedRecipe.ScheduledMeals);
+            db.Recipes.Remove(storedRecipe);
+            await db.SaveChangesAsync();
+
+            Navigation.NavigateTo("/");
+        }
+        catch (Exception)
+        {
+            saveError = "We could not delete this recipe. Please try again.";
+            deleteConfirmation = false;
+        }
     }
 
     private async Task SaveChangesAsync()

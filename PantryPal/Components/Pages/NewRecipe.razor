@@ -59,17 +59,57 @@
 
             <div class="form-field textarea-field">
                 <label for="description">Description</label>
-                <InputTextArea id="description" @bind-Value="recipe.Description" placeholder="Tell people what makes this recipe special" />
+                <InputTextArea id="description" class="large-textarea" @bind-Value="recipe.Description" placeholder="Tell people what makes this recipe special" />
             </div>
 
-            <div class="form-field textarea-field">
-                <label for="ingredients">Ingredients</label>
-                <InputTextArea id="ingredients" @bind-Value="recipe.Ingredients" placeholder="Add one ingredient per line" />
-            </div>
+            <fieldset class="ingredients-field">
+                <div class="ingredients-heading">
+                    <div>
+                        <legend>Ingredients</legend>
+                        <p>Select ingredients from the database and specify the quantity.</p>
+                    </div>
+                    <button class="add-ingredient-button" type="button" @onclick="AddIngredient">+ Add ingredient</button>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(ingredientLoadError))
+                {
+                    <p class="save-error" role="alert">@ingredientLoadError</p>
+                }
+                else if (ingredients.Count == 0 || units.Count == 0)
+                {
+                    <p class="ingredient-empty">No ingredients or units are available in the database.</p>
+                }
+                else
+                {
+                    <div class="ingredient-list">
+                        @foreach (var ingredient in recipeIngredients)
+                        {
+                            <div class="ingredient-row">
+                                <select class="ingredient-select" @bind="ingredient.IngredientId" aria-label="Ingredient">
+                                    <option value="">Choose ingredient</option>
+                                    @foreach (var option in ingredients)
+                                    {
+                                        <option value="@option.IngredientId">@option.Name</option>
+                                    }
+                                </select>
+                                <InputNumber class="ingredient-quantity" @bind-Value="ingredient.Quantity" aria-label="Quantity" placeholder="Qty" />
+                                <select class="ingredient-unit" @bind="ingredient.UnitId" aria-label="Unit">
+                                    <option value="">Unit</option>
+                                    @foreach (var unit in units)
+                                    {
+                                        <option value="@unit.UnitId">@unit.Unit1 (@unit.UnitSymbol)</option>
+                                    }
+                                </select>
+                                <button class="remove-ingredient-button" type="button" @onclick="() => RemoveIngredient(ingredient)" aria-label="Remove ingredient">×</button>
+                            </div>
+                        }
+                    </div>
+                }
+            </fieldset>
 
             <div class="form-field textarea-field">
                 <label for="instructions">Instructions</label>
-                <InputTextArea id="instructions" @bind-Value="recipe.Instructions" placeholder="Add the steps for making this recipe" />
+                <InputTextArea id="instructions" class="large-textarea" @bind-Value="recipe.Instructions" placeholder="Add the steps for making this recipe" />
             </div>
 
             <div class="form-field">
@@ -113,8 +153,37 @@
     private string? selectedImageExtension;
     private string? uploadError;
     private string? saveError;
+    private string? ingredientLoadError;
+    private List<Ingredient> ingredients = [];
+    private List<Unit> units = [];
+    private List<RecipeIngredientForm> recipeIngredients = [new()];
 
     private void GoBack() => Navigation.NavigateTo("/");
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            ingredients = await db.Ingredients.AsNoTracking().OrderBy(ingredient => ingredient.Name).ToListAsync();
+            units = await db.Units.AsNoTracking().OrderBy(unit => unit.Unit1).ToListAsync();
+        }
+        catch
+        {
+            ingredientLoadError = "We could not load ingredients from the database.";
+        }
+    }
+
+    private void AddIngredient() => recipeIngredients.Add(new RecipeIngredientForm());
+
+    private void RemoveIngredient(RecipeIngredientForm ingredient)
+    {
+        if (recipeIngredients.Count > 1)
+        {
+            recipeIngredients.Remove(ingredient);
+        }
+    }
+
     private async Task SelectImage(InputFileChangeEventArgs args)
     {
         uploadError = null;
@@ -155,6 +224,22 @@
         saved = false;
         saveError = null;
 
+        var selectedIngredients = recipeIngredients
+            .Where(ingredient => ingredient.IngredientId.HasValue || ingredient.UnitId.HasValue || ingredient.Quantity.HasValue)
+            .ToList();
+
+        if (selectedIngredients.Any(ingredient => !ingredient.IngredientId.HasValue || !ingredient.UnitId.HasValue || !ingredient.Quantity.HasValue || ingredient.Quantity <= 0))
+        {
+            saveError = "Choose an ingredient, quantity, and unit for each ingredient row.";
+            return;
+        }
+
+        if (selectedIngredients.Select(ingredient => ingredient.IngredientId!.Value).Distinct().Count() != selectedIngredients.Count)
+        {
+            saveError = "Each ingredient can only be added once.";
+            return;
+        }
+
         try
         {
             await using var db = await DbFactory.CreateDbContextAsync();
@@ -185,6 +270,17 @@
 
             db.Recipes.Add(savedRecipe);
             await db.SaveChangesAsync();
+
+            foreach (var ingredient in selectedIngredients)
+            {
+                savedRecipe.RecipeIngredients.Add(new RecipeIngredient
+                {
+                    IngredientId = ingredient.IngredientId!.Value,
+                    Quantity = ingredient.Quantity!.Value,
+                    UnitId = ingredient.UnitId!.Value,
+                    IsOpitional = ingredient.IsOptional ? (sbyte)1 : (sbyte)0
+                });
+            }
 
             var instructionDescriptions = recipe.Instructions
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -265,9 +361,16 @@
         public int? PrepTimeMinutes { get; set; }
         public int? CookTimeMinutes { get; set; }
         public string Description { get; set; } = string.Empty;
-        public string Ingredients { get; set; } = string.Empty;
         public string Instructions { get; set; } = string.Empty;
         public string Tags { get; set; } = string.Empty;
         public string Visibility { get; set; } = "Public";
+    }
+
+    private sealed class RecipeIngredientForm
+    {
+        public int? IngredientId { get; set; }
+        public decimal? Quantity { get; set; }
+        public int? UnitId { get; set; }
+        public bool IsOptional { get; set; }
     }
 }
