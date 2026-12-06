@@ -1,0 +1,24 @@
+.login-page { min-height: 100vh; background: var(--pantry-page-background, #faf8f5); }
+.login-panel { display: grid; min-height: 100vh; place-items: center; padding: 3rem 1.5rem; }
+.login-card { width: min(100%, 26rem); padding: clamp(1.5rem, 4vw, 2.5rem); border: 1px solid var(--pantry-input-border, #e7e2da); border-radius: 1rem; background: #fff; box-shadow: 0 1rem 3rem rgb(47 42 38 / 7%); }
+.mobile-brand { display: inline-flex; margin-bottom: 3rem; }
+.account-brand { display: inline-flex; align-items: center; gap: .65rem; color: var(--pantry-header-title, #1f1d1a); font-size: 1.35rem; font-weight: 700; letter-spacing: -.035em; text-decoration: none; }
+.account-brand img { display: block; width: 2rem; height: 2rem; }
+.eyebrow { margin: 0 0 .75rem; color: var(--pantry-button, #e2572b); font-size: .7rem; font-weight: 700; letter-spacing: .16em; }
+.login-card h2 { margin: 0; color: var(--pantry-header-title, #1f1d1a); font-size: 2.25rem; letter-spacing: -.05em; }
+.login-subtitle { margin: .7rem 0 2rem; color: var(--pantry-navigation-text, #6b6560); }
+.name-fields { display: grid; grid-template-columns: 1fr; gap: 0; }
+.form-field { display: block; margin-bottom: 1.2rem; }
+.form-field > label { display: block; margin: 0 0 .5rem; color: var(--pantry-header-title, #1f1d1a); font-size: .82rem; font-weight: 700; }
+.form-input { display: block; box-sizing: border-box; width: 100%; min-height: 3.1rem; margin: 0; padding: .75rem .9rem; border: 1px solid var(--pantry-input-border, #e7e2da); border-radius: .55rem; outline: 0; color: var(--pantry-header-title, #1f1d1a); background: #fff; font: inherit; line-height: 1.25; transition: border-color .15s ease, box-shadow .15s ease; }
+.form-input::placeholder { color: #9b948d; opacity: 1; }
+.form-input:focus { border-color: var(--pantry-button, #e2572b); box-shadow: 0 0 0 3px rgb(226 87 43 / 14%); }
+.validation-message { display: block; margin-top: .35rem; color: #b44027; font-size: .75rem; }
+.login-button { width: 100%; min-height: 3rem; border: 0; border-radius: .55rem; color: #fff; background: var(--pantry-button, #e2572b); font: inherit; font-weight: 700; cursor: pointer; transition: filter .15s ease, transform .15s ease; }
+.login-button:hover { filter: brightness(.95); transform: translateY(-1px); }
+.login-button:focus-visible { outline: 3px solid rgb(226 87 43 / 30%); outline-offset: 3px; }
+.login-message { margin: 1rem 0 0; color: var(--pantry-receipt-tag-text, #2f7d5b); font-size: .82rem; }
+.signup-prompt { margin: 2rem 0 0; color: var(--pantry-navigation-text, #6b6560); font-size: .82rem; text-align: center; }
+.signup-prompt a { color: var(--pantry-button, #e2572b); text-decoration: none; }
+.signup-prompt a:hover { text-decoration: underline; }
+@media (max-width: 560px) { .login-panel { padding: 2.5rem 1.5rem 3rem; } }

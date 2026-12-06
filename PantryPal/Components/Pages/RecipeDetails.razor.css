@@ -1,5 +1,5 @@
 .recipe-details-page { min-height: calc(100vh - 64px); padding: 32px 16px 48px; }
-.recipe-details-card { width: min(760px, 100%); margin: 0 auto; padding: 28px 32px 32px; border: 1px solid var(--pantry-input-border); border-radius: 12px; background: #fff; }
+.recipe-details-card { width: min(760px, 100%); margin: 0 auto; padding: 28px 32px 32px; border: 1px solid var(--pantry-input-border); border-radius: 14px; background: #fff; box-shadow: 0 14px 36px rgb(47 42 38 / 7%); }
 .details-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .back-link { padding: 0; border: 0; color: var(--pantry-navigation-text); background: transparent; font: inherit; font-size: .85rem; cursor: pointer; }
 .back-link:hover { color: var(--pantry-button); }
@@ -16,6 +16,14 @@
 .details-description { margin: 18px 0 0; color: var(--pantry-navigation-text); line-height: 1.55; }
 .details-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .details-tags span { padding: 5px 9px; border-radius: 999px; color: var(--pantry-receipt-tag-text); background: var(--pantry-receipt-tag-background); font-size: .72rem; font-weight: 700; }
+.ingredients-section { margin-top: 30px; padding-top: 24px; border-top: 1px solid var(--pantry-input-border); }
+.section-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.section-heading-row h2 { margin: 0; color: var(--pantry-header-title); font-size: 1.15rem; }
+.section-heading-row > span { color: var(--pantry-navigation-text); font-size: .76rem; }
+.ingredients-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 16px 0 0; padding: 0; list-style: none; }
+.ingredients-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 9px 12px; border: 1px solid var(--pantry-input-border); border-radius: 8px; background: var(--pantry-drop-zone-background); }
+.ingredient-name { color: var(--pantry-header-title); font-size: .84rem; font-weight: 600; }
+.ingredient-amount { flex: 0 0 auto; color: var(--pantry-navigation-text); font-size: .76rem; text-align: right; }
 .instructions-section { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--pantry-input-border); }
 .instructions-section h2 { margin: 0 0 14px; color: var(--pantry-header-title); font-size: 1.15rem; }
 .instructions-section ol { margin: 0; padding-left: 22px; color: var(--pantry-navigation-text); line-height: 1.6; }
@@ -27,15 +35,24 @@
 .form-field input, .form-field textarea { box-sizing: border-box; width: 100%; border: 1px solid var(--pantry-input-border); border-radius: 8px; padding: 12px 14px; color: var(--pantry-header-title); background: #fff; font: inherit; font-size: .86rem; outline: 0; }
 .form-field input { min-height: 44px; }
 .form-field textarea { min-height: 110px; resize: vertical; }
+.form-field textarea.large-textarea { min-height: 156px; padding: 14px 16px; line-height: 1.55; background: #fffdfb; resize: vertical; }
+.form-field textarea.large-textarea:focus { background: #fff; }
 .form-field input:focus, .form-field textarea:focus { border-color: var(--pantry-button); box-shadow: 0 0 0 3px rgb(226 87 43 / 12%); }
 .visibility-field { display: flex; align-items: center; gap: 24px; margin: 24px 0; padding: 0; border: 0; }
 .visibility-field legend { margin: 0 4px 0 0; }
 .visibility-field label { display: inline-flex; align-items: center; gap: 8px; color: var(--pantry-navigation-text); font-size: .84rem; }
 .visibility-field input { accent-color: var(--pantry-button); }
 .details-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.delete-button { margin-right: auto; min-height: 40px; padding: 0 14px; border: 1px solid #efb4aa; border-radius: 8px; color: #b42318; background: #fff7f6; font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.delete-button:hover { border-color: #d9786b; background: #fff1ef; }
 .primary-button, .secondary-button { min-height: 40px; padding: 0 18px; border-radius: 8px; font: inherit; font-size: .86rem; font-weight: 700; cursor: pointer; }
 .primary-button { border: 0; color: #fff; background: var(--pantry-button); }
 .secondary-button { border: 1px solid var(--pantry-input-border); color: var(--pantry-header-title); background: #fff; }
+.delete-confirmation { margin-top: 16px; padding: 14px; border: 1px solid #efb4aa; border-radius: 9px; color: #7d271c; background: #fff7f6; }
+.delete-confirmation p { margin: 0 0 12px; font-size: .8rem; }
+.delete-confirmation > div { display: flex; justify-content: flex-end; gap: 8px; }
+.delete-confirm-button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 7px; color: #fff; background: #b42318; font: inherit; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.delete-confirm-button:hover { background: #8f1d14; }
 .save-error { margin: 14px 0 0; color: #b42318; text-align: right; font-size: .8rem; }
 .details-status { width: min(760px, 100%); margin: 0 auto; padding: 48px 16px; color: var(--pantry-navigation-text); text-align: center; }
-@media (max-width: 640px) { .recipe-details-page { padding: 20px 12px 32px; } .recipe-details-card { padding: 24px 18px; } .details-heading { align-items: flex-start; flex-direction: column; gap: 8px; } .details-form-grid { grid-template-columns: 1fr; gap: 0; } .full-width { grid-column: auto; } .visibility-field { align-items: flex-start; flex-direction: column; gap: 12px; } .details-actions { flex-direction: column-reverse; } .details-actions button { width: 100%; } }
+@media (max-width: 640px) { .recipe-details-page { padding: 20px 12px 32px; } .recipe-details-card { padding: 24px 18px; } .details-heading { align-items: flex-start; flex-direction: column; gap: 8px; } .details-form-grid { grid-template-columns: 1fr; gap: 0; } .full-width { grid-column: auto; } .ingredients-list { grid-template-columns: 1fr; } .ingredients-list li { align-items: flex-start; flex-direction: column; gap: 4px; } .ingredient-amount { text-align: left; } .visibility-field { align-items: flex-start; flex-direction: column; gap: 12px; } .details-actions { flex-direction: column-reverse; } .details-actions button { width: 100%; } }
