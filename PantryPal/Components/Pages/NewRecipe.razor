@@ -5,7 +5,6 @@
 @using PantryPal.Models
 @inject NavigationManager Navigation
 @inject IDbContextFactory<AppDbContext> DbFactory
-@inject IWebHostEnvironment Environment
 @rendermode InteractiveServer
 
 <PageTitle>New recipe | PantryPal</PageTitle>
@@ -34,7 +33,7 @@
                     <strong>@selectedImageName</strong>
                     <span>Click to choose a different photo</span>
                 }
-                <InputFile id="recipe-image" OnChange="SelectImage" class="visually-hidden" />
+                <InputFile id="recipe-image" OnChange="SelectImage" accept="image/jpeg,image/png" class="visually-hidden" />
             </label>
             @if (!string.IsNullOrWhiteSpace(uploadError))
             {
@@ -151,7 +150,7 @@
     private string? imagePreviewUrl;
     private string? selectedImageName;
     private byte[]? selectedImageBytes;
-    private string? selectedImageExtension;
+    private string? selectedImageContentType;
     private string? uploadError;
     private string? saveError;
     private string? ingredientLoadError;
@@ -193,7 +192,7 @@
         imagePreviewUrl = null;
         selectedImageName = null;
         selectedImageBytes = null;
-        selectedImageExtension = null;
+        selectedImageContentType = null;
 
         var file = args.File;
         var allowedTypes = new[] { "image/jpeg", "image/png" };
@@ -215,9 +214,27 @@
         await stream.CopyToAsync(memoryStream);
 
         selectedImageBytes = memoryStream.ToArray();
-        selectedImageExtension = file.ContentType.Equals("image/png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+        if (!IsSupportedImage(selectedImageBytes, file.ContentType))
+        {
+            selectedImageBytes = null;
+            uploadError = "The selected file is not a valid JPG or PNG image.";
+            return;
+        }
+
+        selectedImageContentType = file.ContentType;
         selectedImageName = file.Name;
         imagePreviewUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(selectedImageBytes)}";
+    }
+
+    private static bool IsSupportedImage(byte[] bytes, string contentType)
+    {
+        var isPng = contentType.Equals("image/png", StringComparison.OrdinalIgnoreCase)
+            && bytes.Length >= 8
+            && bytes[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var isJpeg = contentType.Equals("image/jpeg", StringComparison.OrdinalIgnoreCase)
+            && bytes.Length >= 3
+            && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+        return isPng || isJpeg;
     }
 
     private async Task SaveRecipe()
@@ -328,22 +345,20 @@
 
             await db.SaveChangesAsync();
 
-            if (selectedImageBytes is not null && selectedImageExtension is not null)
+            if (selectedImageBytes is not null && selectedImageContentType is not null)
             {
-                var uploadDirectory = Path.Combine(Environment.WebRootPath, "uploads", "recipes");
-                Directory.CreateDirectory(uploadDirectory);
-
-                var imageFileName = $"{Guid.NewGuid():N}{selectedImageExtension}";
-                var imageFilePath = Path.Combine(uploadDirectory, imageFileName);
-                await File.WriteAllBytesAsync(imageFilePath, selectedImageBytes);
-
-                db.RecipeImages.Add(new RecipeImage
+                var image = new RecipeImage
                 {
                     RecipeId = savedRecipe.RecipeId,
-                    ImageUrl = $"/uploads/recipes/{imageFileName}",
+                    ImageUrl = string.Empty,
+                    ImageData = selectedImageBytes,
+                    ContentType = selectedImageContentType,
                     IsCover = 1,
                     DisplayOrder = 1
-                });
+                };
+                db.RecipeImages.Add(image);
+                await db.SaveChangesAsync();
+                image.ImageUrl = $"/images/recipes/{image.ImagesId}";
                 await db.SaveChangesAsync();
             }
 

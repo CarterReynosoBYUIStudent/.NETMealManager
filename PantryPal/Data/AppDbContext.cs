@@ -254,6 +254,12 @@ public partial class AppDbContext : DbContext
             entity.HasIndex(e => e.RecipeId, "fk_recipes3_idx");
 
             entity.Property(e => e.ImagesId).HasColumnName("images_id");
+            entity.Property(e => e.ImageData)
+                .HasColumnType("longblob")
+                .HasColumnName("image_data");
+            entity.Property(e => e.ContentType)
+                .HasMaxLength(50)
+                .HasColumnName("content_type");
             entity.Property(e => e.DisplayOrder).HasColumnName("display_order");
             entity.Property(e => e.ImageUrl)
                 .HasMaxLength(2083)

@@ -112,6 +112,24 @@ app.MapPost("/account/logout", async (HttpContext httpContext, IAntiforgery anti
 }).DisableAntiforgery();
 
 app.MapStaticAssets();
+app.MapGet("/images/recipes/{imageId:int}", async (HttpContext httpContext, int imageId, IDbContextFactory<AppDbContext> dbFactory) =>
+{
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var image = await db.RecipeImages
+        .AsNoTracking()
+        .Where(candidate => candidate.ImagesId == imageId)
+        .Select(candidate => new { candidate.ImageData, candidate.ContentType })
+        .SingleOrDefaultAsync();
+
+    if (image?.ImageData is not { Length: > 0 })
+    {
+        return Results.NotFound();
+    }
+
+    httpContext.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    httpContext.Response.Headers.Pragma = "no-cache";
+    return Results.File(image.ImageData, image.ContentType ?? "application/octet-stream");
+}).RequireAuthorization();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
