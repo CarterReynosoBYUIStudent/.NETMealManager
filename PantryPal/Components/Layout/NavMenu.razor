@@ -11,9 +11,20 @@
                 <NavLink class="nav-link" href="recipes">Meal Plan</NavLink>
                 <NavLink class="nav-link" href="shopping-list">Shopping List</NavLink>
             </nav>
-            <a class="profile-button" href="login" aria-label="Open login page">
-                J
-            </a>
+            <AuthorizeView>
+                <Authorized Context="user">
+                    <a class="profile-button" href="/" aria-label="Open profile">
+                        @user.User.Identity?.Name?[0]
+                    </a>
+                    <form method="post" action="/account/logout">
+                        <AntiforgeryToken />
+                        <button class="logout-button" type="submit">Log out</button>
+                    </form>
+                </Authorized>
+                <NotAuthorized>
+                    <a class="profile-button" href="login" aria-label="Open login page">?</a>
+                </NotAuthorized>
+            </AuthorizeView>
         </div>
     </div>
 </header>

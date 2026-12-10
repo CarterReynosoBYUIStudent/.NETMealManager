@@ -16,32 +16,31 @@
             <h2 id="login-title">Welcome back</h2>
             <p class="login-subtitle">Log in to continue to your kitchen.</p>
 
-            <EditForm Model="loginModel" OnValidSubmit="HandleLogin">
-                <DataAnnotationsValidator />
+            <form method="post" action="/account/login">
+                <AntiforgeryToken />
+                <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
                 <div class="form-field">
                     <label for="email">Email address</label>
-                    <InputText id="email" class="form-input" @bind-Value="loginModel.Email" type="email" autocomplete="email" placeholder="you@example.com" />
-                    <ValidationMessage For="@(() => loginModel.Email)" />
+                    <input id="email" class="form-input" name="Email" type="email" autocomplete="email" placeholder="you@example.com" required />
                 </div>
 
                 <div class="form-field">
                     <label for="password">Password</label>
-                    <InputText id="password" class="form-input" @bind-Value="loginModel.Password" type="password" autocomplete="current-password" placeholder="Enter your password" />
-                    <ValidationMessage For="@(() => loginModel.Password)" />
+                    <input id="password" class="form-input" name="Password" type="password" autocomplete="current-password" placeholder="Enter your password" required />
                 </div>
                 <a class="forgot-password" href="/login">Forgot password?</a>
 
                 <label class="remember-me">
-                    <InputCheckbox @bind-Value="loginModel.RememberMe" />
+                    <input type="checkbox" name="RememberMe" />
                     <span>Remember me</span>
                 </label>
 
                 <button class="login-button" type="submit">Log in</button>
-            </EditForm>
+            </form>
 
-            @if (showMessage)
+            @if (!string.IsNullOrWhiteSpace(Error))
             {
-                <p class="login-message" role="status">Login is ready to connect to your account.</p>
+                <p class="login-message" role="alert">@Error</p>
             }
 
             <p class="signup-prompt">Don't have an account? <a href="/register">Create one</a></p>
@@ -50,20 +49,10 @@
 </main>
 
 @code {
-    private LoginModel loginModel = new();
-    private bool showMessage;
+    [SupplyParameterFromQuery(Name = "error")]
+    private string? Error { get; set; }
 
-    private void HandleLogin() => showMessage = true;
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    private string? ReturnUrl { get; set; }
 
-    private sealed class LoginModel
-    {
-        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your email address.")]
-        [System.ComponentModel.DataAnnotations.EmailAddress(ErrorMessage = "Enter a valid email address.")]
-        public string Email { get; set; } = string.Empty;
-
-        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your password.")]
-        public string Password { get; set; } = string.Empty;
-
-        public bool RememberMe { get; set; }
-    }
 }
