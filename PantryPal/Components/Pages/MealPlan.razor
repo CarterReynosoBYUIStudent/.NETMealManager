@@ -1,0 +1,314 @@
+@page "/meal-plan"
+@using Microsoft.EntityFrameworkCore
+@using PantryPal.Data
+@using PantryPal.Models
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<PageTitle>Meal Plan | PantryPal</PageTitle>
+
+<div class="meal-plan-shell">
+    <header class="meal-plan-header">
+        <h1>Weekly Meal Plan</h1>
+        <div class="week-controls">
+            <div class="week-picker" aria-label="Selected week">
+                <button type="button" aria-label="Previous week" @onclick="PreviousWeek">‹</button>
+                <span>@WeekLabel</span>
+                <button type="button" aria-label="Next week" @onclick="NextWeek">›</button>
+            </div>
+            <button class="today-button" type="button" @onclick="GoToToday">Today</button>
+        </div>
+        <button class="shopping-button" type="button" @onclick="GenerateShoppingList">
+            <span aria-hidden="true">🛒</span> Generate Shopping List
+        </button>
+    </header>
+
+    <div class="meal-plan-layout">
+        <aside class="recipe-sidebar">
+            <h2>Add recipes</h2>
+            <label class="recipe-search">
+                <span class="visually-hidden">Search recipes</span>
+                <input @bind="searchTerm" @bind:event="oninput" placeholder="⌕ Search recipes..." />
+            </label>
+
+            <div class="recipe-tabs" role="tablist" aria-label="Recipe filters">
+                <button class="@(recipeTab == "favorites" ? "active" : "")" type="button" @onclick='() => SetRecipeTab("favorites")'>Favorites</button>
+                <button class="@(recipeTab == "mine" ? "active" : "")" type="button" @onclick='() => SetRecipeTab("mine")'>Mine</button>
+            </div>
+
+            <div class="recipe-list">
+                @foreach (var recipe in FilteredRecipes)
+                {
+                    <div class="recipe-pick" draggable="true"
+                         @ondragstart="() => BeginDrag(recipe.RecipeId)"
+                         @ondragend="EndDrag"
+                         title="Drag to the meal plan">
+                        <div class="recipe-thumb @recipe.ImageClass">
+                            @if (!string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                            {
+                                <img src="@recipe.ImageUrl" alt="" />
+                            }
+                            else
+                            {
+                                <span class="thumb-mountain" aria-hidden="true"></span>
+                            }
+                        </div>
+                        <div class="recipe-pick-info">
+                            <strong>@recipe.Name</strong>
+                            <span>@recipe.TimeMinutes min</span>
+                        </div>
+                    </div>
+                }
+            </div>
+            <p class="drag-help">Drag a recipe onto a day</p>
+        </aside>
+
+        <main class="calendar">
+            <div class="calendar-header">
+                @for (var dayIndex = 0; dayIndex < 7; dayIndex++)
+                {
+                    var date = WeekStart.AddDays(dayIndex);
+                    <div class="day-heading @(date == HighlightDate ? "highlight" : "")">
+                        <span>@date.ToString("ddd").ToUpperInvariant()</span>
+                        <strong>@date.Day</strong>
+                    </div>
+                }
+            </div>
+
+            @foreach (var meal in MealTypes)
+            {
+                <div class="meal-row">
+                    <div class="meal-label">@meal</div>
+                    @for (var dayIndex = 0; dayIndex < 7; dayIndex++)
+                    {
+                        var date = WeekStart.AddDays(dayIndex);
+                        var slotKey = GetSlotKey(date, meal);
+                        var scheduled = Schedule.TryGetValue(slotKey, out var items) ? items : [];
+                        <div class="meal-slot @(draggedRecipeId.HasValue ? "drop-ready" : "")"
+                             @ondragover:preventDefault
+                             @ondrop="() => DropRecipe(date, meal)">
+                            @if (scheduled.Count == 0)
+                            {
+                                <button class="empty-slot" type="button" @onclick="() => AddRecipePrompt(date, meal)" aria-label="Add recipe">
+                                    <span>+ Add</span>
+                                </button>
+                            }
+                            else
+                            {
+                                @foreach (var item in scheduled)
+                                {
+                                    <article class="scheduled-card" style="@ScheduledCardStyle(item.ImageClass)">
+                                        @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                                        {
+                                            <img src="@item.ImageUrl" alt="" />
+                                        }
+                                        else
+                                        {
+                                            <div class="scheduled-placeholder"><span class="calendar-mountain" aria-hidden="true"></span></div>
+                                        }
+                                        <div class="scheduled-info">
+                                            <strong title="@item.Name">@item.Name</strong>
+                                            <span>@item.TimeMinutes min</span>
+                                        </div>
+                                        <button type="button" @onclick="() => RemoveScheduled(slotKey, item)" aria-label="Remove @item.Name">×</button>
+                                    </article>
+                                }
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </main>
+    </div>
+</div>
+
+@code {
+    // TODO: MealTypes should be populated with real data from the database
+    private static readonly string[] MealTypes = ["Breakfast", "Lunch", "Dinner"];
+    private DateOnly WeekStart = new(2026, 11, 2);
+    private DateOnly HighlightDate = new(2026, 11, 3);
+    private string searchTerm = string.Empty;
+    private string recipeTab = "favorites";
+    private int? draggedRecipeId;
+    private readonly Dictionary<string, List<PlanRecipe>> Schedule = new();
+    private List<PlanRecipe> recipes = [];
+
+    private string WeekLabel => $"{WeekStart:MMM d} - {WeekStart.AddDays(6):MMM d, yyyy}";
+
+    private IEnumerable<PlanRecipe> FilteredRecipes => recipes
+        .Where(recipe => string.IsNullOrWhiteSpace(searchTerm)
+            || recipe.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase))
+        .Take(8);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadRecipesAsync();
+        SeedDemoSchedule();
+    }
+
+    private async Task LoadRecipesAsync()
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var storedRecipes = await db.Recipes
+                .AsNoTracking()
+                .Include(recipe => recipe.RecipeImages)
+                .OrderByDescending(recipe => recipe.UpdatedAt)
+                .Take(12)
+                .ToListAsync();
+
+            recipes = storedRecipes.Select((recipe, index) => new PlanRecipe(
+                recipe.RecipeId,
+                recipe.Name,
+                (recipe.PrepTimeMinutes ?? 0) + (recipe.CookTimeMinutes ?? 0),
+                recipe.RecipeImages
+                    .OrderByDescending(image => image.IsCover)
+                    .ThenBy(image => image.DisplayOrder)
+                    .Select(image => image.ImageUrl)
+                    .FirstOrDefault(),
+                ImageClassFor(index))).ToList();
+        }
+        catch
+        {
+            recipes = [];
+        }
+
+        if (recipes.Count == 0)
+        {
+            recipes =
+            [
+                new(1, "Lemon Herb Chicken", 35, null, "peach"),
+                new(2, "Overnight Oats", 10, null, "green"),
+                new(3, "Spicy Black Bean Tacos", 25, null, "yellow"),
+                new(4, "Grandma's Banana Bread", 70, null, "purple"),
+                new(5, "Greek Salad Bowl", 15, null, "peach"),
+                new(6, "Tomato Basil Soup", 40, null, "blue"),
+                new(7, "Teriyaki Salmon", 30, null, "yellow")
+            ];
+        }
+    }
+
+    private void SeedDemoSchedule()
+    {
+        AddToSlot(0, "Breakfast", 2);
+        AddToSlot(1, "Breakfast", 4);
+        AddToSlot(2, "Breakfast", 2);
+        AddToSlot(4, "Breakfast", 2);
+        AddToSlot(6, "Breakfast", 4);
+
+        AddToSlot(1, "Lunch", 5);
+        AddToSlot(3, "Lunch", 6);
+        AddToSlot(6, "Lunch", 5);
+
+        AddToSlot(0, "Dinner", 1);
+        AddToSlot(1, "Dinner", 3);
+        AddToSlot(2, "Dinner", 7);
+        AddToSlot(3, "Dinner", 1);
+        AddToSlot(4, "Dinner", 3);
+        AddToSlot(5, "Dinner", 4);
+    }
+
+    private void AddToSlot(int dayIndex, string meal, int recipeId)
+    {
+        var recipe = recipes.FirstOrDefault(item => item.RecipeId == recipeId);
+        if (recipe is null) return;
+        var key = GetSlotKey(WeekStart.AddDays(dayIndex), meal);
+        if (!Schedule.TryGetValue(key, out var list))
+        {
+            list = [];
+            Schedule[key] = list;
+        }
+        list.Add(recipe);
+    }
+
+    private static string ImageClassFor(int index) => index switch
+    {
+        1 => "green",
+        2 => "yellow",
+        3 => "purple",
+        5 => "blue",
+        _ => "peach"
+    };
+
+    private string GetSlotKey(DateOnly date, string meal) => $"{date:yyyy-MM-dd}|{meal}";
+
+    private void BeginDrag(int recipeId) => draggedRecipeId = recipeId;
+    private void EndDrag() => draggedRecipeId = null;
+
+    private void DropRecipe(DateOnly date, string meal)
+    {
+        if (!draggedRecipeId.HasValue) return;
+        var recipe = recipes.FirstOrDefault(item => item.RecipeId == draggedRecipeId.Value);
+        if (recipe is null) return;
+
+        var key = GetSlotKey(date, meal);
+        if (!Schedule.TryGetValue(key, out var list))
+        {
+            list = [];
+            Schedule[key] = list;
+        }
+        if (!list.Any(item => item.RecipeId == recipe.RecipeId))
+            list.Add(recipe);
+        draggedRecipeId = null;
+    }
+
+    private void AddRecipePrompt(DateOnly date, string meal)
+    {
+        if (draggedRecipeId.HasValue) return;
+        if (recipes.Count > 0)
+        {
+            var key = GetSlotKey(date, meal);
+            if (!Schedule.TryGetValue(key, out var list))
+            {
+                list = [];
+                Schedule[key] = list;
+            }
+            list.Add(recipes[0]);
+        }
+    }
+
+    private void RemoveScheduled(string key, PlanRecipe item)
+    {
+        if (Schedule.TryGetValue(key, out var list))
+        {
+            list.Remove(item);
+            if (list.Count == 0) Schedule.Remove(key);
+        }
+    }
+
+    private void SetRecipeTab(string tab) => recipeTab = tab;
+
+    private void PreviousWeek()
+    {
+        WeekStart = WeekStart.AddDays(-7);
+        HighlightDate = WeekStart.AddDays(1);
+    }
+
+    private void NextWeek()
+    {
+        WeekStart = WeekStart.AddDays(7);
+        HighlightDate = WeekStart.AddDays(1);
+    }
+
+    private void GoToToday()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var mondayOffset = ((int)today.DayOfWeek - 1 + 7) % 7;
+        WeekStart = today.AddDays(-mondayOffset);
+        HighlightDate = today;
+    }
+
+    private void GenerateShoppingList() => Navigation.NavigateTo("/pantry");
+    private string ScheduledCardStyle(string imageClass) => imageClass switch
+    {
+        "green" => "--card-color:#dcead2",
+        "yellow" => "--card-color:#f8dda1",
+        "purple" => "--card-color:#d8cae9",
+        "blue" => "--card-color:#cddfeb",
+        _ => "--card-color:#f4c6a5"
+    };
+
+    private sealed record PlanRecipe(int RecipeId, string Name, int TimeMinutes, string? ImageUrl, string ImageClass);
+}
