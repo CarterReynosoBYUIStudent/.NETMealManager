@@ -30,6 +30,28 @@
                 <h1>Edit recipe</h1>
                 <p class="details-subtitle">Update the details for this recipe.</p>
 
+                <div class="edit-image-field">
+                    <label class="edit-image-upload @(string.IsNullOrWhiteSpace(imageUploadError) ? string.Empty : "has-error")" for="edit-recipe-image">
+                        @if (!string.IsNullOrWhiteSpace(editImagePreviewUrl))
+                        {
+                            <img src="@editImagePreviewUrl" alt="Recipe image preview" />
+                            <strong>@(selectedImageName ?? "Current recipe image")</strong>
+                            <span>Click to replace the image</span>
+                        }
+                        else
+                        {
+                            <span class="upload-plus" aria-hidden="true">+</span>
+                            <strong>Add a recipe image</strong>
+                            <span>JPG or PNG, up to 10 MB</span>
+                        }
+                        <InputFile id="edit-recipe-image" OnChange="SelectImage" accept="image/jpeg,image/png" class="visually-hidden" />
+                    </label>
+                    @if (!string.IsNullOrWhiteSpace(imageUploadError))
+                    {
+                        <p class="upload-error" role="alert">@imageUploadError</p>
+                    }
+                </div>
+
                 <div class="details-form-grid">
                     <div class="form-field full-width">
                         <label for="edit-name">Recipe name</label>
@@ -170,6 +192,12 @@
     private bool isEditing;
     private bool deleteConfirmation;
     private string? saveError;
+    private string? editImagePreviewUrl;
+    private string? selectedImageName;
+    private byte[]? selectedImageBytes;
+    private string? selectedImageContentType;
+    private string? imageUploadError;
+    private const long MaxImageSize = 10 * 1024 * 1024;
 
     private string? CoverImageUrl => recipe?.RecipeImages
         .Where(image => !string.IsNullOrWhiteSpace(image.ImageUrl))
@@ -212,6 +240,11 @@
             Tags = string.Join(", ", recipe.Tags.Select(tag => tag.Name)),
             Visibility = recipe.Visibility.ToLowerInvariant()
         };
+        editImagePreviewUrl = CoverImageUrl;
+        selectedImageName = null;
+        selectedImageBytes = null;
+        selectedImageContentType = null;
+        imageUploadError = null;
         isEditing = true;
         deleteConfirmation = false;
     }
@@ -221,6 +254,7 @@
         isEditing = false;
         deleteConfirmation = false;
         saveError = null;
+        imageUploadError = null;
     }
 
     private void RequestDelete()
@@ -281,6 +315,7 @@
             var storedRecipe = await db.Recipes
                 .Include(item => item.Tags)
                 .Include(item => item.Instructions)
+                .Include(item => item.RecipeImages)
                 .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
 
             if (storedRecipe is null)
@@ -328,6 +363,41 @@
             }
 
             await db.SaveChangesAsync();
+
+            if (selectedImageBytes is not null && selectedImageContentType is not null)
+            {
+                var coverImage = storedRecipe.RecipeImages
+                    .OrderByDescending(image => image.IsCover)
+                    .ThenBy(image => image.DisplayOrder)
+                    .FirstOrDefault();
+
+                if (coverImage is null)
+                {
+                    coverImage = new RecipeImage
+                    {
+                        ImageUrl = string.Empty,
+                        ImageData = selectedImageBytes,
+                        ContentType = selectedImageContentType,
+                        IsCover = 1,
+                        DisplayOrder = 1
+                    };
+                    storedRecipe.RecipeImages.Add(coverImage);
+                }
+                else
+                {
+                    coverImage.ImageData = selectedImageBytes;
+                    coverImage.ContentType = selectedImageContentType;
+                    coverImage.IsCover = 1;
+                    coverImage.ImageUrl = $"/images/recipes/{coverImage.ImagesId}";
+                }
+
+                await db.SaveChangesAsync();
+                if (string.IsNullOrWhiteSpace(coverImage.ImageUrl))
+                {
+                    coverImage.ImageUrl = $"/images/recipes/{coverImage.ImagesId}";
+                    await db.SaveChangesAsync();
+                }
+            }
             recipe = await db.Recipes
                 .Include(item => item.Tags)
                 .Include(item => item.Instructions)
@@ -335,6 +405,7 @@
                 .FirstOrDefaultAsync(item => item.RecipeId == RecipeId);
             isEditing = false;
             saveError = null;
+            Navigation.NavigateTo("/");
         }
         catch (Exception)
         {
@@ -343,6 +414,52 @@
     }
 
     private void GoBack() => Navigation.NavigateTo("/");
+
+    private async Task SelectImage(InputFileChangeEventArgs args)
+    {
+        imageUploadError = null;
+        saveError = null;
+
+        var file = args.File;
+        var allowedTypes = new[] { "image/jpeg", "image/png" };
+        if (!allowedTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
+        {
+            imageUploadError = "Please select a JPG or PNG image.";
+            return;
+        }
+
+        if (file.Size > MaxImageSize)
+        {
+            imageUploadError = "The image must be 10 MB or smaller.";
+            return;
+        }
+
+        await using var stream = file.OpenReadStream(MaxImageSize);
+        await using var memoryStream = new MemoryStream();
+        await stream.CopyToAsync(memoryStream);
+        selectedImageBytes = memoryStream.ToArray();
+        if (!IsSupportedImage(selectedImageBytes, file.ContentType))
+        {
+            selectedImageBytes = null;
+            imageUploadError = "The selected file is not a valid JPG or PNG image.";
+            return;
+        }
+
+        selectedImageContentType = file.ContentType;
+        selectedImageName = file.Name;
+        editImagePreviewUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(selectedImageBytes)}";
+    }
+
+    private static bool IsSupportedImage(byte[] bytes, string contentType)
+    {
+        var isPng = contentType.Equals("image/png", StringComparison.OrdinalIgnoreCase)
+            && bytes.Length >= 8
+            && bytes[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var isJpeg = contentType.Equals("image/jpeg", StringComparison.OrdinalIgnoreCase)
+            && bytes.Length >= 3
+            && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+        return isPng || isJpeg;
+    }
 
     private sealed class EditRecipeModel
     {
