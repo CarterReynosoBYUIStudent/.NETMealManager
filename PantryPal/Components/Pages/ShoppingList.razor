@@ -109,6 +109,7 @@
     private string newItemName = "";
     private string? statusMessage;
     private int? currentUserId;
+<<<<<<< HEAD
     private Models.MealPlan? mealPlan;
     private readonly List<Recipe> recipes = [];
     private readonly HashSet<int> selectedRecipeIds = [];
@@ -394,7 +395,11 @@
             {
                 var today = DateOnly.FromDateTime(DateTime.Today);
                 var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
+<<<<<<< HEAD
                 mealPlan = new Models.MealPlan
+=======
+                mealPlan = new PantryPal.Models.MealPlan
+>>>>>>> 798909f0dcf4e7100f97ec38b50447077fdd479b
                 {
                     UserId = userId,
                     WeekStartDate = today.AddDays(-daysSinceMonday)
