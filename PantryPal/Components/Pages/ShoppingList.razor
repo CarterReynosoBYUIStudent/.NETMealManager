@@ -109,7 +109,7 @@
     private string newItemName = "";
     private string? statusMessage;
     private int? currentUserId;
-    private MealPlan? mealPlan;
+    private Models.MealPlan? mealPlan;
     private readonly List<Recipe> recipes = [];
     private readonly HashSet<int> selectedRecipeIds = [];
     private readonly List<ShoppingListItem> shoppingItems = [];
@@ -394,7 +394,7 @@
             {
                 var today = DateOnly.FromDateTime(DateTime.Today);
                 var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
-                mealPlan = new MealPlan
+                mealPlan = new Models.MealPlan
                 {
                     UserId = userId,
                     WeekStartDate = today.AddDays(-daysSinceMonday)
