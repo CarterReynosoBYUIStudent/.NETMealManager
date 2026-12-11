@@ -7,6 +7,7 @@
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject ILogger<ShoppingList> Logger
+@implements IAsyncDisposable
 @rendermode InteractiveServer
 
 <PageTitle>Shopping list | PantryPal</PageTitle>
@@ -72,7 +73,7 @@
             }
             else if (!shoppingItems.Any())
             {
-                <p class="card-state">No items yet. Select a recipe or add an item.</p>
+                <p class="card-state empty-shopping-list">No items yet. Select a recipe or add an item.</p>
             }
             else
             {
@@ -109,7 +110,6 @@
     private string newItemName = "";
     private string? statusMessage;
     private int? currentUserId;
-<<<<<<< HEAD
     private Models.MealPlan? mealPlan;
     private readonly List<Recipe> recipes = [];
     private readonly HashSet<int> selectedRecipeIds = [];
@@ -359,6 +359,36 @@
         }
     }
 
+    public async ValueTask DisposeAsync()
+    {
+        if (mealPlan == null || currentUserId is not int userId)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var checkedItems = await db.ShoppingListItems
+                .Where(item => item.ShoppingList.MealPlanId == mealPlan.MealPlanId
+                    && item.ShoppingList.UserId == userId
+                    && item.Checked != 0)
+                .ToListAsync();
+
+            if (checkedItems.Count == 0)
+            {
+                return;
+            }
+
+            db.ShoppingListItems.RemoveRange(checkedItems);
+            await db.SaveChangesAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Unable to remove checked shopping-list items for user {UserId}.", userId);
+        }
+    }
+
     private async Task AddItem()
     {
         var name = newItemName.Trim();
@@ -395,11 +425,7 @@
             {
                 var today = DateOnly.FromDateTime(DateTime.Today);
                 var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
-<<<<<<< HEAD
                 mealPlan = new Models.MealPlan
-=======
-                mealPlan = new PantryPal.Models.MealPlan
->>>>>>> 798909f0dcf4e7100f97ec38b50447077fdd479b
                 {
                     UserId = userId,
                     WeekStartDate = today.AddDays(-daysSinceMonday)
