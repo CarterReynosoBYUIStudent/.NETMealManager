@@ -1,0 +1,306 @@
+@page "/pantry"
+@attribute [Authorize]
+@using System.Security.Claims
+@using Microsoft.EntityFrameworkCore
+@using PantryPal.Data
+@using PantryPal.Models
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ILogger<Pantry> Logger
+@rendermode InteractiveServer
+
+<PageTitle>Pantry | PantryPal</PageTitle>
+
+<div class="pantry-page">
+    <header class="pantry-heading">
+        <h1>My Pantry</h1>
+        <p>Matching ingredient-and-unit quantities that have not expired reduce shopping-list needs.</p>
+    </header>
+
+    <section class="pantry-card" aria-labelledby="add-pantry-item-title">
+        <h2 id="add-pantry-item-title">Add an item</h2>
+        <div class="pantry-form">
+            <label>
+                Ingredient
+                <input @bind="newIngredientName"
+                       @bind:event="oninput"
+                       maxlength="45"
+                       placeholder="e.g. Flour" />
+            </label>
+            <label>
+                Quantity
+                <input type="number" min="0.01" max="999.99" step="0.01" @bind="newQuantity" />
+            </label>
+            <label>
+                Unit
+                <select @bind="selectedUnitId">
+                    <option value="0">Choose a unit</option>
+                    @foreach (var unit in units)
+                    {
+                        <option value="@unit.UnitId">@unit.Unit1 (@unit.UnitSymbol)</option>
+                    }
+                </select>
+            </label>
+            <label>
+                Expiration date
+                <input type="date" @bind="newExpirationDate" />
+            </label>
+            <button type="button"
+                    class="pantry-add-button"
+                    disabled="@(isSaving || units.Count == 0)"
+                    @onclick="AddPantryItem">
+                @(isSaving ? "Adding..." : "Add to pantry")
+            </button>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(statusMessage))
+        {
+            <p class="pantry-status @(hasError ? "pantry-error" : null)" role="status">@statusMessage</p>
+        }
+    </section>
+
+    <section class="pantry-card pantry-inventory" aria-labelledby="pantry-inventory-title">
+        <div class="pantry-inventory-heading">
+            <h2 id="pantry-inventory-title">Items in your pantry</h2>
+            <span>@pantryItems.Count @(pantryItems.Count == 1 ? "item" : "items")</span>
+        </div>
+        @if (isLoading)
+        {
+            <p class="pantry-empty">Loading your pantry...</p>
+        }
+        else if (pantryItems.Count == 0)
+        {
+            <p class="pantry-empty">Your pantry is empty. Add an item above to get started.</p>
+        }
+        else
+        {
+            <div class="pantry-item-list">
+                @foreach (var item in pantryItems)
+                {
+                    <div class="pantry-item-row">
+                        <span class="pantry-item-name">@item.Ingredient.Name</span>
+                        <span class="pantry-item-quantity">@item.Quantity.ToString("0.##") @item.Unit.UnitSymbol</span>
+                        <span class="pantry-item-expiration">Expires @item.ExpirationDate.ToString("MMM d, yyyy")</span>
+                        <button type="button"
+                                class="pantry-remove-button"
+                                aria-label="Remove @item.Ingredient.Name from pantry"
+                                disabled="@isSaving"
+                                @onclick="() => RemovePantryItem(item.PantryItemId)">
+                            @(removingPantryItemId == item.PantryItemId ? "Removing..." : "Remove")
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private bool isLoading = true;
+    private bool isSaving;
+    private bool hasError;
+    private int? currentUserId;
+    private int? removingPantryItemId;
+    private int selectedUnitId;
+    private string newIngredientName = "";
+    private decimal newQuantity = 1;
+    private DateOnly newExpirationDate = DateOnly.FromDateTime(DateTime.Today);
+    private string? statusMessage;
+    private readonly List<Unit> units = [];
+    private readonly List<PantryItem> pantryItems = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authenticationState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var userIdClaim = authenticationState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(userIdClaim, out var userId))
+        {
+            statusMessage = "Unable to identify your account. Please sign in again.";
+            hasError = true;
+            isLoading = false;
+            return;
+        }
+
+        currentUserId = userId;
+        await LoadPantry();
+    }
+
+    private async Task LoadPantry()
+    {
+        isLoading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            units.Clear();
+            units.AddRange(await db.Units
+                .AsNoTracking()
+                .OrderBy(unit => unit.UnitId)
+                .ToListAsync());
+            if (selectedUnitId == 0 && units.Count > 0)
+            {
+                selectedUnitId = units[0].UnitId;
+            }
+
+            pantryItems.Clear();
+            pantryItems.AddRange(await db.PantryItems
+                .AsNoTracking()
+                .Where(item => item.Pantry.UserId == currentUserId)
+                .Include(item => item.Ingredient)
+                .Include(item => item.Unit)
+                .OrderBy(item => item.Ingredient.Name)
+                .ThenBy(item => item.ExpirationDate)
+                .ToListAsync());
+
+            if (units.Count == 0)
+            {
+                statusMessage = "No units are available. Add units to the database before adding pantry items.";
+                hasError = true;
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Unable to load pantry for user {UserId}.", currentUserId);
+            statusMessage = "Unable to load your pantry. Please try again.";
+            hasError = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task AddPantryItem()
+    {
+        removingPantryItemId = null;
+        var name = newIngredientName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            SetError("Enter an ingredient name.");
+            return;
+        }
+
+        if (name.Length > 45)
+        {
+            SetError("Ingredient names must be 45 characters or fewer.");
+            return;
+        }
+
+        if (newQuantity <= 0)
+        {
+            SetError("Quantity must be greater than zero.");
+            return;
+        }
+
+        if (newQuantity > 999.99m || decimal.Round(newQuantity, 2) != newQuantity)
+        {
+            SetError("Quantity must be 999.99 or less, with no more than two decimal places.");
+            return;
+        }
+
+        if (currentUserId is not int userId || selectedUnitId == 0)
+        {
+            SetError("Choose a valid unit before adding this item.");
+            return;
+        }
+
+        isSaving = true;
+        statusMessage = null;
+        hasError = false;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var ingredient = await db.Ingredients.FirstOrDefaultAsync(item =>
+                item.Name.ToLower() == name.ToLower());
+            if (ingredient == null)
+            {
+                ingredient = new Ingredient { Name = name };
+                db.Ingredients.Add(ingredient);
+            }
+
+            var pantry = await db.Pantries.FirstOrDefaultAsync(item => item.UserId == userId);
+            if (pantry == null)
+            {
+                pantry = new PantryPal.Models.Pantry { Name = "My Pantry", UserId = userId };
+                db.Pantries.Add(pantry);
+            }
+
+            db.PantryItems.Add(new PantryItem
+            {
+                Pantry = pantry,
+                Ingredient = ingredient,
+                Quantity = newQuantity,
+                UnitId = selectedUnitId,
+                ExpirationDate = newExpirationDate
+            });
+            await db.SaveChangesAsync();
+
+            newIngredientName = "";
+            newQuantity = 1;
+            newExpirationDate = DateOnly.FromDateTime(DateTime.Today);
+            await LoadPantry();
+            statusMessage = $"{name} added to your pantry.";
+            hasError = false;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Unable to add pantry item for user {UserId}.", userId);
+            SetError("Unable to add this item. Please try again.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task RemovePantryItem(int pantryItemId)
+    {
+        if (currentUserId is not int userId)
+        {
+            SetError("Unable to identify your account. Please sign in again.");
+            return;
+        }
+
+        isSaving = true;
+        removingPantryItemId = pantryItemId;
+        statusMessage = null;
+        hasError = false;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var item = await db.PantryItems
+                .Include(pantryItem => pantryItem.Ingredient)
+                .FirstOrDefaultAsync(pantryItem =>
+                    pantryItem.PantryItemId == pantryItemId
+                    && pantryItem.Pantry.UserId == userId);
+
+            if (item == null)
+            {
+                SetError("That item was not found in your pantry.");
+                await LoadPantry();
+                return;
+            }
+
+            var ingredientName = item.Ingredient.Name;
+            db.PantryItems.Remove(item);
+            await db.SaveChangesAsync();
+            await LoadPantry();
+            statusMessage = $"{ingredientName} removed from your pantry.";
+            hasError = false;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Unable to remove pantry item {PantryItemId} for user {UserId}.", pantryItemId, userId);
+            SetError("Unable to remove this item. Please try again.");
+        }
+        finally
+        {
+            isSaving = false;
+            removingPantryItemId = null;
+        }
+    }
+
+    private void SetError(string message)
+    {
+        statusMessage = message;
+        hasError = true;
+    }
+}

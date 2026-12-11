@@ -1,0 +1,225 @@
+.pantry-page {
+    width: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 26px 0 48px;
+}
+
+.pantry-heading {
+    margin-bottom: 24px;
+}
+
+.pantry-heading h1 {
+    margin: 0;
+    color: var(--pantry-header-title);
+    font-size: 1.55rem;
+    letter-spacing: -.02em;
+}
+
+.pantry-heading p {
+    margin: 8px 0 0;
+    color: var(--pantry-navigation-text);
+    font-size: .88rem;
+}
+
+.pantry-card {
+    margin-bottom: 22px;
+    padding: 22px;
+    border: 1px solid var(--pantry-input-border);
+    border-radius: 11px;
+    background: #fff;
+}
+
+.pantry-card h2 {
+    margin: 0;
+    color: var(--pantry-header-title);
+    font-size: .96rem;
+}
+
+.pantry-form {
+    display: grid;
+    grid-template-columns: minmax(150px, 1.5fr) minmax(95px, .7fr) minmax(145px, 1fr) minmax(150px, 1fr) auto;
+    gap: 12px;
+    align-items: end;
+    margin-top: 18px;
+}
+
+.pantry-form label {
+    display: grid;
+    gap: 7px;
+    color: var(--pantry-header-title);
+    font-size: .78rem;
+    font-weight: 700;
+}
+
+.pantry-form input,
+.pantry-form select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 42px;
+    padding: 0 10px;
+    border: 1px solid var(--pantry-input-border);
+    border-radius: 7px;
+    color: var(--pantry-header-title);
+    background: #fff;
+    font: inherit;
+    font-size: .82rem;
+}
+
+.pantry-form input:focus,
+.pantry-form select:focus {
+    outline: none;
+    border-color: var(--pantry-button);
+    box-shadow: 0 0 0 3px rgb(226 87 43 / 12%);
+}
+
+.pantry-add-button {
+    min-height: 42px;
+    padding: 0 15px;
+    border: 0;
+    border-radius: 7px;
+    color: #fff;
+    background: var(--pantry-button);
+    font: inherit;
+    font-size: .8rem;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.pantry-add-button:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+}
+
+.pantry-status,
+.pantry-empty {
+    margin: 16px 0 0;
+    color: var(--pantry-navigation-text);
+    font-size: .82rem;
+}
+
+.pantry-status.pantry-error {
+    color: #b42318;
+}
+
+.pantry-inventory {
+    padding: 0;
+    overflow: hidden;
+}
+
+.pantry-inventory-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 64px;
+    padding: 0 22px;
+}
+
+.pantry-inventory-heading > span {
+    color: var(--pantry-navigation-text);
+    font-size: .8rem;
+}
+
+.pantry-empty {
+    padding: 0 22px 18px;
+}
+
+.pantry-item-row {
+    display: grid;
+    grid-template-columns: minmax(130px, 1fr) minmax(100px, .6fr) minmax(145px, .8fr) auto;
+    gap: 16px;
+    align-items: center;
+    min-height: 52px;
+    padding: 0 22px;
+    border-top: 1px solid var(--pantry-input-border);
+    font-size: .84rem;
+}
+
+.pantry-item-name {
+    color: var(--pantry-header-title);
+    font-weight: 600;
+}
+
+.pantry-item-quantity,
+.pantry-item-expiration {
+    color: var(--pantry-navigation-text);
+}
+
+.pantry-remove-button {
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--pantry-input-border);
+    border-radius: 7px;
+    color: #a33024;
+    background: #fff;
+    font: inherit;
+    font-size: .76rem;
+    cursor: pointer;
+}
+
+.pantry-remove-button:hover:not(:disabled) {
+    border-color: #a33024;
+    background: #fff7f6;
+}
+
+.pantry-remove-button:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+}
+
+@media (max-width: 1000px) {
+    .pantry-page {
+        padding-right: 24px;
+        padding-left: 24px;
+    }
+
+    .pantry-form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .pantry-page {
+        padding: 24px 16px 36px;
+    }
+
+    .pantry-card {
+        padding: 18px;
+    }
+
+    .pantry-form {
+        grid-template-columns: 1fr;
+    }
+
+    .pantry-add-button {
+        width: 100%;
+    }
+
+    .pantry-item-row {
+        grid-template-columns: 1fr auto;
+        gap: 5px 12px;
+        padding: 10px 18px;
+    }
+
+    .pantry-item-name {
+        grid-column: 1;
+    }
+
+    .pantry-item-quantity {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .pantry-item-expiration {
+        grid-column: 1;
+        grid-row: 2;
+        font-size: .76rem;
+    }
+
+    .pantry-remove-button {
+        grid-column: 2;
+        grid-row: 2;
+    }
+}
