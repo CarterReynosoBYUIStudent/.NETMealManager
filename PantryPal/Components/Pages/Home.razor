@@ -1,4 +1,5 @@
 ﻿@page "/"
+@attribute [Authorize]
 @using Microsoft.EntityFrameworkCore
 @using PantryPal.Data
 @using PantryPal.Models
@@ -79,13 +80,13 @@
             @foreach (var recipe in FilteredRecipes)
             {
                 <button class="recipe-card" type="button" @onclick="() => OpenRecipe(recipe)" disabled="@(recipe.RecipeId == 0)">
-                    @if (string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                    @if (string.IsNullOrWhiteSpace(recipe.ImageUrl) || failedImageRecipeIds.Contains(recipe.RecipeId))
                     {
                         <div class="recipe-image @recipe.ImageClass"><span class="image-mountain" aria-hidden="true"></span><span class="image-sun" aria-hidden="true"></span></div>
                     }
                     else
                     {
-                        <img class="recipe-image recipe-image-photo" src="@recipe.ImageUrl" alt="@recipe.Name" />
+                        <img class="recipe-image recipe-image-photo" src="@recipe.ImageUrl" alt="@recipe.Name" @onerror="() => HandleImageError(recipe.RecipeId)" />
                     }
                     <div class="recipe-card-content">
                         <div class="recipe-heading-row"><h2>@recipe.Name</h2><span class="visibility-tag">@recipe.Visibility</span></div>
@@ -106,6 +107,7 @@
     private string selectedSort = "Recent";
     private bool isLoading = true;
     private List<RecipeCard> recipes = [];
+    private readonly HashSet<int> failedImageRecipeIds = [];
 
     private IEnumerable<string> Categories => recipes.SelectMany(recipe => recipe.Categories).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(category => category);
 
@@ -158,6 +160,14 @@
     }
 
     private static string ImageClassFor(int index) => index switch { 1 => "image-green", 2 => "image-purple", 3 => "image-blue", _ => "image-peach" };
+    private void HandleImageError(int recipeId)
+    {
+        if (recipeId > 0)
+        {
+            failedImageRecipeIds.Add(recipeId);
+            InvokeAsync(StateHasChanged);
+        }
+    }
     private void CreateRecipe() => Navigation.NavigateTo("/recipes/new");
 
     private static List<RecipeCard> DemoRecipes =>

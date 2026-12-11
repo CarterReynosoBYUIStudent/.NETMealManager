@@ -1,0 +1,468 @@
+@page "/shopping-list"
+@attribute [Authorize]
+@using System.Security.Claims
+@using Microsoft.EntityFrameworkCore
+@using PantryPal.Data
+@using PantryPal.Models
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ILogger<ShoppingList> Logger
+@rendermode InteractiveServer
+
+<PageTitle>Shopping list | PantryPal</PageTitle>
+
+<div class="shopping-shell">
+    <header class="shopping-page-heading">
+        <h1>Shopping List</h1>
+        <p>Pick recipes on the left. The list updates automatically.</p>
+    </header>
+
+    <div class="shopping-cards">
+        <section class="recipe-card" aria-labelledby="recipes-title">
+            <h2 id="recipes-title">Recipes</h2>
+            @if (isLoading)
+            {
+                <p class="card-state">Loading recipes...</p>
+            }
+            else if (!recipes.Any())
+            {
+                <p class="card-state">No scheduled recipes found.</p>
+            }
+            else
+            {
+                <div class="recipe-list">
+                    @foreach (var recipe in recipes)
+                    {
+                        <label class="shopping-check-row">
+                            <input type="checkbox"
+                                   checked="@selectedRecipeIds.Contains(recipe.RecipeId)"
+                                   @onchange="() => ToggleRecipe(recipe.RecipeId)" />
+                            <span class="custom-checkbox" aria-hidden="true"></span>
+                            <span>@recipe.Name</span>
+                        </label>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="items-card" aria-labelledby="items-title">
+            <div class="items-card-heading">
+                <h2 id="items-title">Items (@shoppingItems.Count)</h2>
+                @if (isAddingItem)
+                {
+                    <div class="add-item-form">
+                        <input aria-label="New shopping list item"
+                               @bind="newItemName"
+                               @bind:event="oninput"
+                               placeholder="Item name"
+                               @onkeydown="HandleNewItemKeyDown" />
+                        <button type="button" @onclick="AddItem">Add</button>
+                        <button type="button" class="cancel-add" aria-label="Cancel" @onclick="CancelAddItem">×</button>
+                    </div>
+                }
+                else
+                {
+                    <button class="add-item-button" type="button" @onclick="() => isAddingItem = true">+ Add item</button>
+                }
+            </div>
+
+            @if (isLoading)
+            {
+                <p class="card-state">Loading your shopping list...</p>
+            }
+            else if (!shoppingItems.Any())
+            {
+                <p class="card-state">No items yet. Select a recipe or add an item.</p>
+            }
+            else
+            {
+                <div class="shopping-item-list">
+                    @foreach (var item in shoppingItems)
+                    {
+                        var isManual = !scheduledIngredientKeys.Contains((item.IngredientId, item.UnitId));
+                        <label class="shopping-item-row @(item.Checked != 0 ? "checked" : null)">
+                            <input type="checkbox"
+                                   checked="@(item.Checked != 0)"
+                                   @onchange="() => ToggleChecked(item)" />
+                            <span class="custom-checkbox" aria-hidden="true"></span>
+                            <span class="item-name">@item.Ingredient.Name</span>
+                            @if (!isManual)
+                            {
+                                <span class="item-quantity">@FormatQuantity(item.QuantityToBuy) @item.Unit.UnitSymbol</span>
+                            }
+                        </label>
+                    }
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(statusMessage))
+            {
+                <p class="status-message" role="status">@statusMessage</p>
+            }
+        </section>
+    </div>
+</div>
+
+@code {
+    private bool isLoading = true;
+    private bool isAddingItem;
+    private string newItemName = "";
+    private string? statusMessage;
+    private int? currentUserId;
+    private MealPlan? mealPlan;
+    private readonly List<Recipe> recipes = [];
+    private readonly HashSet<int> selectedRecipeIds = [];
+    private readonly List<ShoppingListItem> shoppingItems = [];
+    private readonly HashSet<(int IngredientId, int UnitId)> scheduledIngredientKeys = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadShoppingList();
+    }
+
+    private async Task LoadShoppingList()
+    {
+        isLoading = true;
+        statusMessage = null;
+
+        try
+        {
+            var authenticationState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            var userIdClaim = authenticationState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(userIdClaim, out var userId))
+            {
+                statusMessage = "Unable to identify your account. Please sign in again.";
+                return;
+            }
+
+            currentUserId = userId;
+            await using var db = await DbFactory.CreateDbContextAsync();
+            mealPlan = await db.MealPlans
+                .Where(plan => plan.UserId == userId)
+                .Include(plan => plan.ScheduledMeals)
+                    .ThenInclude(scheduled => scheduled.Recipe)
+                        .ThenInclude(recipe => recipe.RecipeIngredients)
+                            .ThenInclude(recipeIngredient => recipeIngredient.Ingredient)
+                .Include(plan => plan.ScheduledMeals)
+                    .ThenInclude(scheduled => scheduled.Recipe)
+                        .ThenInclude(recipe => recipe.RecipeIngredients)
+                            .ThenInclude(recipeIngredient => recipeIngredient.Unit)
+                .OrderByDescending(plan => plan.WeekStartDate)
+                .FirstOrDefaultAsync();
+
+            if (mealPlan == null)
+            {
+                return;
+            }
+
+            recipes.Clear();
+            selectedRecipeIds.Clear();
+            recipes.AddRange(mealPlan.ScheduledMeals
+                .Select(scheduled => scheduled.Recipe)
+                .DistinctBy(recipe => recipe.RecipeId)
+                .OrderBy(recipe => recipe.Name));
+            foreach (var recipe in recipes)
+            {
+                selectedRecipeIds.Add(recipe.RecipeId);
+            }
+
+            await RebuildShoppingItems(db);
+        }
+        catch (Exception)
+        {
+            statusMessage = "Unable to load the shopping list.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task RebuildShoppingItems(AppDbContext db)
+    {
+        shoppingItems.Clear();
+        scheduledIngredientKeys.Clear();
+        scheduledIngredientKeys.UnionWith(mealPlan!.ScheduledMeals
+            .SelectMany(scheduled => scheduled.Recipe.RecipeIngredients)
+            .Select(recipeIngredient => (recipeIngredient.IngredientId, recipeIngredient.UnitId)));
+
+        var pantryQuantities = await db.PantryItems
+            .AsNoTracking()
+            .Where(item => item.Pantry.UserId == mealPlan!.UserId)
+            .Where(item => item.ExpirationDate >= DateOnly.FromDateTime(DateTime.Today))
+            .GroupBy(item => new { item.IngredientId, item.UnitId })
+            .Select(group => new
+            {
+                group.Key.IngredientId,
+                group.Key.UnitId,
+                Quantity = group.Sum(item => item.Quantity)
+            })
+            .ToDictionaryAsync(item => (item.IngredientId, item.UnitId), item => item.Quantity);
+
+        var savedList = await db.ShoppingLists
+            .Include(list => list.ShoppingListItems)
+                .ThenInclude(item => item.Ingredient)
+            .Include(list => list.ShoppingListItems)
+                .ThenInclude(item => item.Unit)
+            .FirstOrDefaultAsync(list => list.MealPlanId == mealPlan!.MealPlanId);
+
+        var selectedIngredients = mealPlan!.ScheduledMeals
+            .Where(scheduled => selectedRecipeIds.Contains(scheduled.RecipeId))
+            .SelectMany(scheduled => scheduled.Recipe.RecipeIngredients
+                .Select(recipeIngredient => new
+                {
+                    RecipeIngredient = recipeIngredient,
+                    scheduled.Servings,
+                    scheduled.Recipe.BaseServings
+                }));
+
+        foreach (var group in selectedIngredients
+                     .GroupBy(entry => new
+                     {
+                         entry.RecipeIngredient.IngredientId,
+                         entry.RecipeIngredient.UnitId
+                     }))
+        {
+            var first = group.First();
+            var recipeIngredient = first.RecipeIngredient;
+            var needed = group.Sum(entry =>
+                entry.RecipeIngredient.Quantity * entry.Servings / Math.Max(entry.BaseServings, 1));
+            pantryQuantities.TryGetValue((recipeIngredient.IngredientId, recipeIngredient.UnitId), out var inPantry);
+            var toBuy = Math.Max(needed - inPantry, 0);
+            if (toBuy <= 0)
+            {
+                continue;
+            }
+
+            var savedItem = savedList?.ShoppingListItems.FirstOrDefault(item =>
+                item.IngredientId == recipeIngredient.IngredientId
+                && item.UnitId == recipeIngredient.UnitId);
+
+            shoppingItems.Add(new ShoppingListItem
+            {
+                IngredientId = recipeIngredient.IngredientId,
+                Ingredient = recipeIngredient.Ingredient,
+                UnitId = recipeIngredient.UnitId,
+                Unit = recipeIngredient.Unit,
+                QuantityNeeded = (int)Math.Ceiling(needed),
+                QuantityInPantry = (int)Math.Ceiling(inPantry),
+                QuantityToBuy = (int)Math.Ceiling(toBuy),
+                Checked = savedItem?.Checked ?? 0
+            });
+        }
+
+        if (savedList != null)
+        {
+            foreach (var item in savedList.ShoppingListItems.Where(item =>
+                         !scheduledIngredientKeys.Contains((item.IngredientId, item.UnitId))))
+            {
+                pantryQuantities.TryGetValue((item.IngredientId, item.UnitId), out var inPantry);
+                var toBuy = Math.Max(item.QuantityNeeded - inPantry, 0);
+                if (toBuy <= 0)
+                {
+                    continue;
+                }
+
+                item.QuantityInPantry = (int)Math.Ceiling(inPantry);
+                item.QuantityToBuy = (int)Math.Ceiling(toBuy);
+                shoppingItems.Add(item);
+            }
+        }
+
+        shoppingItems.Sort((left, right) =>
+            string.Compare(left.Ingredient.Name, right.Ingredient.Name, StringComparison.OrdinalIgnoreCase));
+
+        await SaveShoppingItems(db);
+    }
+
+    private async Task SaveShoppingItems(AppDbContext db)
+    {
+        var savedList = await db.ShoppingLists
+            .Include(list => list.ShoppingListItems)
+            .FirstOrDefaultAsync(list => list.MealPlanId == mealPlan!.MealPlanId);
+
+        if (savedList == null)
+        {
+            savedList = new Models.ShoppingList
+            {
+                UserId = mealPlan!.UserId,
+                MealPlanId = mealPlan.MealPlanId,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            db.ShoppingLists.Add(savedList);
+        }
+
+        savedList.UpdatedAt = DateTime.UtcNow;
+        var wantedKeys = shoppingItems
+            .Select(item => (item.IngredientId, item.UnitId))
+            .ToHashSet();
+
+        db.ShoppingListItems.RemoveRange(savedList.ShoppingListItems
+            .Where(item => !wantedKeys.Contains((item.IngredientId, item.UnitId))));
+
+        foreach (var item in shoppingItems)
+        {
+            var storedItem = savedList.ShoppingListItems.FirstOrDefault(existing =>
+                existing.IngredientId == item.IngredientId
+                && existing.UnitId == item.UnitId);
+
+            if (storedItem == null)
+            {
+                savedList.ShoppingListItems.Add(new ShoppingListItem
+                {
+                    IngredientId = item.IngredientId,
+                    UnitId = item.UnitId,
+                    QuantityNeeded = item.QuantityNeeded,
+                    QuantityInPantry = item.QuantityInPantry,
+                    QuantityToBuy = item.QuantityToBuy,
+                    Checked = item.Checked
+                });
+            }
+            else
+            {
+                storedItem.QuantityNeeded = item.QuantityNeeded;
+                storedItem.QuantityInPantry = item.QuantityInPantry;
+                storedItem.QuantityToBuy = item.QuantityToBuy;
+                storedItem.Checked = item.Checked;
+            }
+        }
+
+        await db.SaveChangesAsync();
+    }
+
+    private async Task ToggleRecipe(int recipeId)
+    {
+        if (!selectedRecipeIds.Remove(recipeId))
+        {
+            selectedRecipeIds.Add(recipeId);
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await RebuildShoppingItems(db);
+    }
+
+    private async Task ToggleChecked(ShoppingListItem item)
+    {
+        item.Checked = item.Checked == 0 ? (sbyte)1 : (sbyte)0;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var storedItem = await db.ShoppingListItems.FirstOrDefaultAsync(existing =>
+            existing.ShoppingList.MealPlanId == mealPlan!.MealPlanId
+            && existing.IngredientId == item.IngredientId
+            && existing.UnitId == item.UnitId);
+        if (storedItem != null)
+        {
+            storedItem.Checked = item.Checked;
+            await db.SaveChangesAsync();
+        }
+    }
+
+    private async Task AddItem()
+    {
+        var name = newItemName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            statusMessage = "Enter an item name.";
+            return;
+        }
+
+        if (name.Length > 45)
+        {
+            statusMessage = "Item names must be 45 characters or fewer.";
+            return;
+        }
+
+        if (currentUserId is not int userId)
+        {
+            statusMessage = "Unable to identify your account. Please sign in again.";
+            return;
+        }
+
+        statusMessage = null;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var unit = await db.Units.OrderBy(item => item.UnitId).FirstOrDefaultAsync();
+            if (unit == null)
+            {
+                statusMessage = "No units are available. Add units to the database before adding shopping items.";
+                return;
+            }
+
+            if (mealPlan == null)
+            {
+                var today = DateOnly.FromDateTime(DateTime.Today);
+                var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
+                mealPlan = new MealPlan
+                {
+                    UserId = userId,
+                    WeekStartDate = today.AddDays(-daysSinceMonday)
+                };
+                db.MealPlans.Add(mealPlan);
+                await db.SaveChangesAsync();
+            }
+
+            var ingredient = await db.Ingredients.FirstOrDefaultAsync(candidate =>
+                candidate.Name.ToLower() == name.ToLower());
+            if (ingredient == null)
+            {
+                ingredient = new Ingredient { Name = name };
+                db.Ingredients.Add(ingredient);
+                await db.SaveChangesAsync();
+            }
+
+            var item = new ShoppingListItem
+            {
+                Ingredient = ingredient,
+                IngredientId = ingredient.IngredientId,
+                Unit = unit,
+                UnitId = unit.UnitId,
+                QuantityNeeded = 1,
+                QuantityInPantry = 0,
+                QuantityToBuy = 1,
+                Checked = 0
+            };
+
+            shoppingItems.Add(item);
+            shoppingItems.Sort((left, right) =>
+                string.Compare(left.Ingredient.Name, right.Ingredient.Name, StringComparison.OrdinalIgnoreCase));
+
+            await SaveShoppingItems(db);
+            await RebuildShoppingItems(db);
+            isAddingItem = false;
+            newItemName = "";
+            statusMessage = shoppingItems.Any(shoppingItem => shoppingItem.IngredientId == ingredient.IngredientId)
+                ? $"{name} added to the shopping list."
+                : $"{name} is already covered by your pantry.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Unable to add shopping-list item for user {UserId}.", userId);
+            statusMessage = "Unable to add this item. Please try again.";
+        }
+    }
+
+    private void CancelAddItem()
+    {
+        isAddingItem = false;
+        newItemName = "";
+    }
+
+    private async Task HandleNewItemKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            await AddItem();
+        }
+        else if (args.Key == "Escape")
+        {
+            CancelAddItem();
+        }
+    }
+
+    private static string FormatQuantity(int? quantity)
+    {
+        return quantity?.ToString() ?? "0";
+    }
+}

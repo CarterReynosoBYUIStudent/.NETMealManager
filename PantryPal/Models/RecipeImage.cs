@@ -11,6 +11,10 @@ public partial class RecipeImage
 
     public string ImageUrl { get; set; } = null!;
 
+    public byte[]? ImageData { get; set; }
+
+    public string? ContentType { get; set; }
+
     public sbyte IsCover { get; set; }
 
     public int DisplayOrder { get; set; }
