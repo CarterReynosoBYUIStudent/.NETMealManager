@@ -5,6 +5,7 @@
 @using PantryPal.Models
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject NavigationManager Navigation
+@inject ILogger<RecipeDetails> Logger
 @rendermode InteractiveServer
 
 <PageTitle>@(recipe?.Name ?? "Recipe") | PantryPal</PageTitle>
@@ -407,8 +408,9 @@
             saveError = null;
             Navigation.NavigateTo("/");
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            Logger.LogError(exception, "Failed to save changes for recipe {RecipeId}.", RecipeId);
             saveError = "We could not save your changes. Please try again.";
         }
     }
