@@ -56,7 +56,13 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-app.UseHttpsRedirection();
+// Render terminates HTTPS at its proxy. Redirect only during local development;
+// redirecting inside the production container can prevent Blazor Server circuits
+// from connecting when the forwarded HTTPS port is not exposed to Kestrel.
+if (app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseAuthentication();
 app.UseAuthorization();
