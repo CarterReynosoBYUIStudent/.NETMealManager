@@ -78,6 +78,28 @@
 
 .shopping-button span { margin-right: 6px; }
 
+.header-actions {
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.shopping-button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.status-message {
+    margin: 0 0 14px;
+    font-size: .78rem;
+    font-weight: 700;
+}
+
+.status-message.pending { color: #b8791a; }
+.status-message.success { color: #3c7a3c; }
+.status-message.error { color: #b3261e; }
+
 .meal-plan-layout {
     display: grid;
     grid-template-columns: 218px minmax(760px, 1fr);
@@ -383,7 +405,7 @@
 @media (max-width: 1100px) {
     .meal-plan-shell { padding-right: 20px; padding-left: 20px; }
     .meal-plan-header { grid-template-columns: 1fr auto; }
-    .shopping-button { grid-row: 2; grid-column: 1 / -1; }
+    .header-actions { grid-row: 2; grid-column: 1 / -1; justify-self: start; }
     .meal-plan-layout { grid-template-columns: 200px minmax(680px, 1fr); overflow-x: auto; }
 }
 
@@ -392,7 +414,8 @@
     .meal-plan-header { grid-template-columns: 1fr; }
     .meal-plan-header h1 { text-align: center; }
     .week-controls { justify-content: center; }
-    .shopping-button { grid-row: auto; grid-column: auto; justify-self: stretch; }
+    .header-actions { grid-row: auto; grid-column: auto; justify-self: stretch; }
+    .header-actions .shopping-button { flex: 1; }
     .meal-plan-layout { grid-template-columns: 1fr; overflow: visible; }
     .recipe-sidebar { min-height: 0; }
     .recipe-list { display: grid; grid-template-columns: repeat(2, 1fr); }

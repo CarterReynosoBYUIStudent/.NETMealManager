@@ -130,7 +130,7 @@ public partial class AppDbContext : DbContext
             entity.ToTable("meals");
 
             entity.Property(e => e.MealId).HasColumnName("meal_id");
-            entity.Property(e => e.Meal1)
+            entity.Property(e => e.MealName)
                 .HasMaxLength(20)
                 .HasColumnName("meal");
         });

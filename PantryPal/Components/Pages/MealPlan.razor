@@ -1,9 +1,18 @@
 @page "/meal-plan"
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.EntityFrameworkCore
 @using PantryPal.Data
 @using PantryPal.Models
+@using PantryPal.Services
+@using MealPlanEntry = PantryPal.Models.MealPlan
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthState
+@inject MealPlanDraftState Draft
+@inject ILoggerFactory LoggerFactory
+@attribute [Authorize]
 @rendermode InteractiveServer
 
 <PageTitle>Meal Plan | PantryPal</PageTitle>
@@ -13,16 +22,32 @@
         <h1>Weekly Meal Plan</h1>
         <div class="week-controls">
             <div class="week-picker" aria-label="Selected week">
-                <button type="button" aria-label="Previous week" @onclick="PreviousWeek">‹</button>
+                <button type="button" aria-label="Previous week" @onclick="PreviousWeekAsync">‹</button>
                 <span>@WeekLabel</span>
-                <button type="button" aria-label="Next week" @onclick="NextWeek">›</button>
+                <button type="button" aria-label="Next week" @onclick="NextWeekAsync">›</button>
             </div>
-            <button class="today-button" type="button" @onclick="GoToToday">Today</button>
+            <button class="today-button" type="button" @onclick="GoToTodayAsync">Today</button>
         </div>
-        <button class="shopping-button" type="button" @onclick="GenerateShoppingList">
-            <span aria-hidden="true">🛒</span> Generate Shopping List
-        </button>
+        <div class="header-actions">
+            <button class="shopping-button save-button" type="button"
+                    @onclick="SaveCalendarAsync"
+                    disabled="@(isSaving || !Draft.HasUnsavedChanges)">
+                <span aria-hidden="true">💾</span> @(isSaving ? "Saving..." : "Save Calendar")
+            </button>
+            <button class="shopping-button" type="button" @onclick="GenerateShoppingList">
+                <span aria-hidden="true">🛒</span> Generate Shopping List
+            </button>
+        </div>
     </header>
+
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <p class="status-message @(statusIsError ? "error" : "success")" role="status">@statusMessage</p>
+    }
+    else if (Draft.HasUnsavedChanges)
+    {
+        <p class="status-message pending" role="status">You have unsaved changes. Click "Save Calendar" to keep them.</p>
+    }
 
     <div class="meal-plan-layout">
         <aside class="recipe-sidebar">
@@ -76,21 +101,21 @@
                 }
             </div>
 
-            @foreach (var meal in MealTypes)
+            @foreach (var meal in mealTypes)
             {
                 <div class="meal-row">
-                    <div class="meal-label">@meal</div>
+                    <div class="meal-label">@meal.Name</div>
                     @for (var dayIndex = 0; dayIndex < 7; dayIndex++)
                     {
                         var date = WeekStart.AddDays(dayIndex);
-                        var slotKey = GetSlotKey(date, meal);
-                        var scheduled = Schedule.TryGetValue(slotKey, out var items) ? items : [];
+                        var slotKey = (date, meal.MealId);
+                        var scheduled = currentWeek.Slots.TryGetValue(slotKey, out var items) ? items : new List<PlanRecipe>();
                         <div class="meal-slot @(draggedRecipeId.HasValue ? "drop-ready" : "")"
                              @ondragover:preventDefault
-                             @ondrop="() => DropRecipe(date, meal)">
+                             @ondrop="() => DropRecipe(date, meal.MealId)">
                             @if (scheduled.Count == 0)
                             {
-                                <button class="empty-slot" type="button" @onclick="() => AddRecipePrompt(date, meal)" aria-label="Add recipe">
+                                <button class="empty-slot" type="button" @onclick="() => AddRecipePrompt(date, meal.MealId)" aria-label="Add recipe">
                                     <span>+ Add</span>
                                 </button>
                             }
@@ -124,184 +149,417 @@
 </div>
 
 @code {
-    // TODO: MealTypes should be populated with real data from the database
-    private static readonly string[] MealTypes = ["Breakfast", "Lunch", "Dinner"];
-    private DateOnly WeekStart = new(2026, 11, 2);
-    private DateOnly HighlightDate = new(2026, 11, 3);
+    private static readonly string[] ImageClasses = ["peach", "green", "yellow", "purple", "blue"];
+
+    private List<MealOption> mealTypes = [];
+    private List<PlanRecipe> recipes = [];
+    private WeekDraft currentWeek = new();
+
+    private DateOnly WeekStart = MondayOf(DateOnly.FromDateTime(DateTime.Today));
+    private DateOnly HighlightDate = DateOnly.FromDateTime(DateTime.Today);
     private string searchTerm = string.Empty;
     private string recipeTab = "favorites";
     private int? draggedRecipeId;
-    private readonly Dictionary<string, List<PlanRecipe>> Schedule = new();
-    private List<PlanRecipe> recipes = [];
+
+    private int? userId;
+    private bool isSaving;
+    private bool weekLoadFailed;
+    private string? statusMessage;
+    private bool statusIsError;
 
     private string WeekLabel => $"{WeekStart:MMM d} - {WeekStart.AddDays(6):MMM d, yyyy}";
 
+    // Disable edits when we have no signed-in user, no meal types, or the week failed to load
+    // (saving over a week that failed to load could otherwise delete real data).
+    private bool CanEdit => userId.HasValue && mealTypes.Count > 0 && !weekLoadFailed;
+
     private IEnumerable<PlanRecipe> FilteredRecipes => recipes
+        .Where(recipe => recipeTab != "mine" || recipe.OwnerId == userId)
         .Where(recipe => string.IsNullOrWhiteSpace(searchTerm)
             || recipe.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase))
         .Take(8);
 
+    private ILogger Logger => LoggerFactory.CreateLogger("PantryPal.MealPlanPage");
+
     protected override async Task OnInitializedAsync()
     {
+        userId = await GetCurrentUserIdAsync();
+        if (userId is null)
+        {
+            SetStatus("We couldn't determine who is signed in. Please sign in again.", isError: true);
+            return;
+        }
+
+        // If a different user is signed in than the one who made the draft, throw the draft away.
+        Draft.EnsureUser(userId.Value);
+
+        await LoadMealTypesAsync();
         await LoadRecipesAsync();
-        SeedDemoSchedule();
+
+        // Return to the week the user was last viewing (changes made on it are still in the draft).
+        if (Draft.SelectedWeek is { } savedWeek)
+        {
+            WeekStart = savedWeek;
+        }
+        Draft.SelectedWeek = WeekStart;
+
+        await LoadWeekAsync(WeekStart);
     }
 
-    private async Task LoadRecipesAsync()
+    // ---------- Current user ----------
+
+    /// <summary>
+    /// Reads the signed-in user's id from the auth state.
+    /// Assumes the NameIdentifier claim holds the PantryPal UserId (int).
+    /// Adjust here if your sign-in stores the id differently.
+    /// </summary>
+    private async Task<int?> GetCurrentUserIdAsync()
+    {
+        var state = await AuthState.GetAuthenticationStateAsync();
+        var user = state.User;
+        if (user.Identity?.IsAuthenticated != true) return null;
+
+        var claim = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        return int.TryParse(claim, out var id) ? id : null;
+    }
+
+    // ---------- Loading ----------
+
+    private async Task LoadMealTypesAsync()
     {
         try
         {
             await using var db = await DbFactory.CreateDbContextAsync();
-            var storedRecipes = await db.Recipes
+            mealTypes = await db.Meals
+                .AsNoTracking()
+                .OrderBy(meal => meal.MealId)
+                .Select(meal => new MealOption(meal.MealId, meal.MealName))
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load meal types");
+            mealTypes = [];
+            SetStatus("Couldn't load meal types from the database.", isError: true);
+        }
+    }
+
+    // Recipes this user may schedule: their own, public ones, and ones shared with them.
+    private static IQueryable<PantryPal.Models.Recipe> AccessibleRecipes(AppDbContext db, int uid) =>
+        db.Recipes.Where(recipe => recipe.OwnerId == uid
+            || recipe.Visibility == "Public" // adjust to your Visibility values
+            || recipe.RecipePermissions.Any(permission => permission.UserId == uid));
+
+    private async Task LoadRecipesAsync()
+    {
+        if (userId is not { } uid) return;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var storedRecipes = await AccessibleRecipes(db, uid)
                 .AsNoTracking()
                 .Include(recipe => recipe.RecipeImages)
                 .OrderByDescending(recipe => recipe.UpdatedAt)
-                .Take(12)
+                .Take(50)
                 .ToListAsync();
 
-            recipes = storedRecipes.Select((recipe, index) => new PlanRecipe(
-                recipe.RecipeId,
-                recipe.Name,
-                (recipe.PrepTimeMinutes ?? 0) + (recipe.CookTimeMinutes ?? 0),
-                recipe.RecipeImages
-                    .OrderByDescending(image => image.IsCover)
-                    .ThenBy(image => image.DisplayOrder)
-                    .Select(image => image.ImageUrl)
-                    .FirstOrDefault(),
-                ImageClassFor(index))).ToList();
+            recipes = storedRecipes.Select(ToPlanRecipe).ToList();
         }
-        catch
+        catch (Exception ex)
         {
+            Logger.LogError(ex, "Failed to load recipes");
             recipes = [];
+            SetStatus("Couldn't load your recipes from the database.", isError: true);
         }
+    }
 
-        if (recipes.Count == 0)
-        // TOTO replace with error handling
+    /// <summary>
+    /// Shows the requested week. Uses the in-memory draft if the user already visited/edited it,
+    /// otherwise loads it from the database.
+    /// </summary>
+    private async Task LoadWeekAsync(DateOnly weekStart)
+    {
+        weekLoadFailed = false;
+
+        var cached = Draft.GetWeek(weekStart);
+        if (cached is not null)
         {
-            recipes =
-            [
-                new(1, "Lemon Herb Chicken", 35, null, "peach"),
-                new(2, "Overnight Oats", 10, null, "green"),
-                new(3, "Spicy Black Bean Tacos", 25, null, "yellow"),
-                new(4, "Grandma's Banana Bread", 70, null, "purple"),
-                new(5, "Greek Salad Bowl", 15, null, "peach"),
-                new(6, "Tomato Basil Soup", 40, null, "blue"),
-                new(7, "Teriyaki Salmon", 30, null, "yellow")
-            ];
+            currentWeek = cached;
+            return;
         }
-    }
 
-    private void SeedDemoSchedule()
-    {
-        AddToSlot(0, "Breakfast", 2);
-        AddToSlot(1, "Breakfast", 4);
-        AddToSlot(2, "Breakfast", 2);
-        AddToSlot(4, "Breakfast", 2);
-        AddToSlot(6, "Breakfast", 4);
-
-        AddToSlot(1, "Lunch", 5);
-        AddToSlot(3, "Lunch", 6);
-        AddToSlot(6, "Lunch", 5);
-
-        AddToSlot(0, "Dinner", 1);
-        AddToSlot(1, "Dinner", 3);
-        AddToSlot(2, "Dinner", 7);
-        AddToSlot(3, "Dinner", 1);
-        AddToSlot(4, "Dinner", 3);
-        AddToSlot(5, "Dinner", 4);
-    }
-
-    private void AddToSlot(int dayIndex, string meal, int recipeId)
-    {
-        var recipe = recipes.FirstOrDefault(item => item.RecipeId == recipeId);
-        if (recipe is null) return;
-        var key = GetSlotKey(WeekStart.AddDays(dayIndex), meal);
-        if (!Schedule.TryGetValue(key, out var list))
+        var week = new WeekDraft();
+        try
         {
-            list = [];
-            Schedule[key] = list;
+            if (userId is not { } uid) throw new InvalidOperationException("No signed-in user.");
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var plan = await db.MealPlans
+                .AsNoTracking()
+                .Where(p => p.UserId == uid && p.WeekStartDate == weekStart)
+                .Include(p => p.ScheduledMeals)
+                    .ThenInclude(s => s.Recipe)
+                        .ThenInclude(r => r.RecipeImages)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync();
+
+            if (plan is not null)
+            {
+                foreach (var scheduled in plan.ScheduledMeals.OrderBy(s => s.ScheduledMealId))
+                {
+                    var key = (scheduled.MealDate, scheduled.MealId);
+                    if (!week.Slots.TryGetValue(key, out var list))
+                    {
+                        list = [];
+                        week.Slots[key] = list;
+                    }
+                    list.Add(ToPlanRecipe(scheduled.Recipe));
+                }
+            }
+
+            Draft.SetWeek(weekStart, week);
         }
-        list.Add(recipe);
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load meal plan for week {WeekStart}", weekStart);
+            weekLoadFailed = true;
+            SetStatus("Couldn't load this week's meal plan. Editing is disabled for this week.", isError: true);
+        }
+
+        currentWeek = week;
     }
 
-    private static string ImageClassFor(int index) => index switch
-    {
-        1 => "green",
-        2 => "yellow",
-        3 => "purple",
-        5 => "blue",
-        _ => "peach"
-    };
+    private static PlanRecipe ToPlanRecipe(PantryPal.Models.Recipe recipe) => new(
+        recipe.RecipeId,
+        recipe.Name,
+        (recipe.PrepTimeMinutes ?? 0) + (recipe.CookTimeMinutes ?? 0),
+        recipe.RecipeImages
+            .OrderByDescending(image => image.IsCover)
+            .ThenBy(image => image.DisplayOrder)
+            .Select(image => image.ImageUrl)
+            .FirstOrDefault(),
+        ImageClasses[recipe.RecipeId % ImageClasses.Length],
+        recipe.OwnerId,
+        recipe.BaseServings);
 
-    private string GetSlotKey(DateOnly date, string meal) => $"{date:yyyy-MM-dd}|{meal}";
+    // ---------- Saving ----------
+
+    private async Task SaveCalendarAsync()
+    {
+        if (isSaving) return;
+
+        // Re-verify who is signed in right now, not just who was signed in when the page loaded.
+        var uid = await GetCurrentUserIdAsync();
+        if (uid is null || uid != Draft.UserId)
+        {
+            SetStatus("Your session changed, so the calendar was not saved. Please sign in again.", isError: true);
+            return;
+        }
+
+        var dirtyWeeks = Draft.DirtyWeeks;
+        if (dirtyWeeks.Count == 0)
+        {
+            SetStatus("There are no changes to save.", isError: false);
+            return;
+        }
+
+        isSaving = true;
+        statusMessage = null;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+
+            var weekStarts = dirtyWeeks.Select(pair => pair.Key).ToList();
+
+            // Only ever look at plans belonging to the signed-in user.
+            var plans = await db.MealPlans
+                .Include(plan => plan.ScheduledMeals)
+                .Where(plan => plan.UserId == uid.Value && weekStarts.Contains(plan.WeekStartDate))
+                .ToListAsync();
+
+            // Validate recipes and meal types server-side so the client can't schedule
+            // something the user isn't allowed to use.
+            var requestedRecipeIds = dirtyWeeks
+                .SelectMany(pair => pair.Value.Slots.Values.SelectMany(list => list))
+                .Select(recipe => recipe.RecipeId)
+                .Distinct()
+                .ToList();
+
+            var allowedRecipeIds = (await AccessibleRecipes(db, uid.Value)
+                .Where(recipe => requestedRecipeIds.Contains(recipe.RecipeId))
+                .Select(recipe => recipe.RecipeId)
+                .ToListAsync()).ToHashSet();
+
+            var validMealIds = (await db.Meals.Select(meal => meal.MealId).ToListAsync()).ToHashSet();
+
+            foreach (var (weekStart, week) in dirtyWeeks)
+            {
+                var desired = week.Slots
+                    .SelectMany(slot => slot.Value.Select(recipe => new
+                    {
+                        slot.Key.Date,
+                        slot.Key.MealId,
+                        Recipe = recipe
+                    }))
+                    .GroupBy(x => (x.Recipe.RecipeId, x.Date, x.MealId))
+                    .Select(group => group.First())
+                    .ToList();
+
+                var plan = plans.FirstOrDefault(p => p.WeekStartDate == weekStart);
+                if (plan is null)
+                {
+                    if (desired.Count == 0) continue; // nothing to store for an empty, never-saved week
+
+                    plan = new MealPlanEntry { UserId = uid.Value, WeekStartDate = weekStart };
+                    db.MealPlans.Add(plan);
+                }
+
+                var desiredKeys = desired.Select(d => (d.Recipe.RecipeId, d.Date, d.MealId)).ToHashSet();
+                var existingKeys = plan.ScheduledMeals
+                    .Select(s => (s.RecipeId, s.MealDate, s.MealId))
+                    .ToHashSet();
+
+                // Remove meals the user took off the calendar.
+                foreach (var existing in plan.ScheduledMeals.ToList())
+                {
+                    if (!desiredKeys.Contains((existing.RecipeId, existing.MealDate, existing.MealId)))
+                    {
+                        db.Remove(existing);
+                    }
+                }
+
+                // Add meals the user put on the calendar (existing rows are left alone).
+                foreach (var item in desired)
+                {
+                    if (existingKeys.Contains((item.Recipe.RecipeId, item.Date, item.MealId))) continue;
+
+                    if (!allowedRecipeIds.Contains(item.Recipe.RecipeId))
+                        throw new InvalidOperationException($"You don't have access to recipe {item.Recipe.RecipeId}.");
+                    if (!validMealIds.Contains(item.MealId))
+                        throw new InvalidOperationException($"Unknown meal type {item.MealId}.");
+                    if (item.Date < weekStart || item.Date > weekStart.AddDays(6))
+                        throw new InvalidOperationException("A meal was scheduled outside its week.");
+
+                    plan.ScheduledMeals.Add(new PantryPal.Models.ScheduledMeal
+                    {
+                        RecipeId = item.Recipe.RecipeId,
+                        MealId = item.MealId,
+                        MealDate = item.Date,
+                        Servings = item.Recipe.BaseServings > 0 ? item.Recipe.BaseServings : 1
+                    });
+                }
+            }
+
+            // One SaveChanges call = one transaction, so all weeks save or none do.
+            await db.SaveChangesAsync();
+
+            foreach (var (_, week) in dirtyWeeks) week.IsDirty = false;
+
+            SetStatus("Calendar saved.", isError: false);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save meal plan for user {UserId}", uid);
+            SetStatus("Something went wrong and the calendar wasn't saved. Your changes are still here, so you can try again.", isError: true);
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    // ---------- Editing (in memory only) ----------
+
+    private void MarkDirty()
+    {
+        currentWeek.IsDirty = true;
+        statusMessage = null;
+    }
 
     private void BeginDrag(int recipeId) => draggedRecipeId = recipeId;
     private void EndDrag() => draggedRecipeId = null;
 
-    private void DropRecipe(DateOnly date, string meal)
+    private void AddToSlot(DateOnly date, int mealId, PlanRecipe recipe)
+    {
+        if (!CanEdit) return;
+
+        var key = (date, mealId);
+        if (!currentWeek.Slots.TryGetValue(key, out var list))
+        {
+            list = [];
+            currentWeek.Slots[key] = list;
+        }
+
+        if (list.Any(item => item.RecipeId == recipe.RecipeId)) return;
+
+        list.Add(recipe);
+        MarkDirty();
+    }
+
+    private void DropRecipe(DateOnly date, int mealId)
     {
         if (!draggedRecipeId.HasValue) return;
         var recipe = recipes.FirstOrDefault(item => item.RecipeId == draggedRecipeId.Value);
+        draggedRecipeId = null;
         if (recipe is null) return;
 
-        var key = GetSlotKey(date, meal);
-        if (!Schedule.TryGetValue(key, out var list))
-        {
-            list = [];
-            Schedule[key] = list;
-        }
-        if (!list.Any(item => item.RecipeId == recipe.RecipeId))
-            list.Add(recipe);
-        draggedRecipeId = null;
+        AddToSlot(date, mealId, recipe);
     }
 
-    private void AddRecipePrompt(DateOnly date, string meal)
+    private void AddRecipePrompt(DateOnly date, int mealId)
     {
         if (draggedRecipeId.HasValue) return;
         if (recipes.Count > 0)
         {
-            var key = GetSlotKey(date, meal);
-            if (!Schedule.TryGetValue(key, out var list))
-            {
-                list = [];
-                Schedule[key] = list;
-            }
-            list.Add(recipes[0]);
+            AddToSlot(date, mealId, recipes[0]);
         }
     }
 
-    private void RemoveScheduled(string key, PlanRecipe item)
+    private void RemoveScheduled((DateOnly Date, int MealId) key, PlanRecipe item)
     {
-        if (Schedule.TryGetValue(key, out var list))
+        if (!CanEdit) return;
+
+        if (currentWeek.Slots.TryGetValue(key, out var list))
         {
             list.Remove(item);
-            if (list.Count == 0) Schedule.Remove(key);
+            if (list.Count == 0) currentWeek.Slots.Remove(key);
+            MarkDirty();
         }
     }
 
     private void SetRecipeTab(string tab) => recipeTab = tab;
 
-    private void PreviousWeek()
+    // ---------- Week navigation (keeps edits in the draft) ----------
+
+    private Task PreviousWeekAsync() => ChangeWeekAsync(WeekStart.AddDays(-7));
+    private Task NextWeekAsync() => ChangeWeekAsync(WeekStart.AddDays(7));
+    private Task GoToTodayAsync() => ChangeWeekAsync(MondayOf(DateOnly.FromDateTime(DateTime.Today)));
+
+    private async Task ChangeWeekAsync(DateOnly weekStart)
     {
-        WeekStart = WeekStart.AddDays(-7);
-        HighlightDate = WeekStart.AddDays(1);
+        WeekStart = weekStart;
+        HighlightDate = DateOnly.FromDateTime(DateTime.Today);
+        Draft.SelectedWeek = weekStart;
+        statusMessage = null;
+        await LoadWeekAsync(weekStart);
     }
 
-    private void NextWeek()
+    private static DateOnly MondayOf(DateOnly date)
     {
-        WeekStart = WeekStart.AddDays(7);
-        HighlightDate = WeekStart.AddDays(1);
+        var offset = ((int)date.DayOfWeek - 1 + 7) % 7;
+        return date.AddDays(-offset);
     }
 
-    private void GoToToday()
-    {
-        var today = DateOnly.FromDateTime(DateTime.Today);
-        var mondayOffset = ((int)today.DayOfWeek - 1 + 7) % 7;
-        WeekStart = today.AddDays(-mondayOffset);
-        HighlightDate = today;
-    }
-
+    // Unsaved changes stay in MealPlanDraftState, so leaving this page doesn't lose them.
     private void GenerateShoppingList() => Navigation.NavigateTo("/pantry");
+
+    private void SetStatus(string message, bool isError)
+    {
+        statusMessage = message;
+        statusIsError = isError;
+    }
+
     private string ScheduledCardStyle(string imageClass) => imageClass switch
     {
         "green" => "--card-color:#dcead2",
@@ -311,5 +569,5 @@
         _ => "--card-color:#f4c6a5"
     };
 
-    private sealed record PlanRecipe(int RecipeId, string Name, int TimeMinutes, string? ImageUrl, string ImageClass);
+    private sealed record MealOption(int MealId, string Name);
 }

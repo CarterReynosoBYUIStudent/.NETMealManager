@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using PantryPal.Components;
 using PantryPal.Data;
 using PantryPal.Models;
+using PantryPal.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -28,6 +29,7 @@ builder.Services.AddDbContextFactory<AppDbContext>(options =>
         ServerVersion.AutoDetect(connectionString)));
 
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+builder.Services.AddScoped<MealPlanDraftState>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
