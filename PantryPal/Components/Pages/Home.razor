@@ -170,6 +170,7 @@
     }
     private void CreateRecipe() => Navigation.NavigateTo("/recipes/new");
 
+    //TODO: Replace with error handling
     private static List<RecipeCard> DemoRecipes =>
     [
         new(0, "Roasted vegetable bowl", "Colorful vegetables, grains, and a bright herb dressing.", "Public", 35, 4, "image-peach", null, DateTime.Now.AddDays(-1), ["Dinner", "Vegetarian"]),
