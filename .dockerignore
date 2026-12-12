@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.git/
+.vs/
+.vscode/
+*.user
+*.suo
+*.mwb
+*.mwb.bak
+*.sql
