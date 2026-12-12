@@ -8,6 +8,7 @@
 @inject NavigationManager Navigation
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ILogger<NewRecipe> Logger
 @rendermode InteractiveServer
 
 <PageTitle>New recipe | PantryPal</PageTitle>
@@ -381,8 +382,9 @@
 
             saved = true;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            Logger.LogError(exception, "Failed to save a new recipe.");
             saveError = "We could not save this recipe. Please check your connection and try again.";
         }
     }
